@@ -445,7 +445,7 @@ function makeGrid(items) {
     if (busy) return;
     btn.disabled = !list.length;
     btn.className = 'primary';
-    if (!list.length) { btn.textContent = '請勾選要存的項目'; hint.textContent = '點縮圖可以勾選或取消'; return; }
+    if (!list.length) { btn.textContent = '請勾選要存的項目'; hint.textContent = ''; return; }   // 不放「點縮圖可以勾選或取消」（使用者覺得重複）
     const need = list.filter(i => !files.has(i));
     if (need.length) {
       const f = need.filter(i => failed.has(i)).length;
