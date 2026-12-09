@@ -102,9 +102,12 @@ body.has-result .dock{padding-top:14px;box-shadow:0 -1px 0 var(--line);margin-le
 .cell.loading .st{display:block;left:9px;right:9px;width:auto;height:4px;border-radius:2px;background:rgba(255,255,255,.55);overflow:hidden}
 .cell.loading .st::before{content:"";display:block;height:100%;width:40%;background:#fff;animation:slide 1s linear infinite}
 @keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
-/* 多張貼文的下載按鈕：放在下方輸入框的上面 */
-.sticky{padding:0 0 14px}
+/* 多張貼文：「已選 n / N 個」在卡片上面；縮圖格子和下載按鈕包在同一張卡片裡（跟單支影片一樣） */
+.gridcard .grid{padding:8px 8px 0}
+.gridcard .cell{border-radius:12px}
+.sticky{padding:12px 18px 18px}
 .sticky .primary,.sticky .outline{width:100%}
 .sticky .bar{margin:0 0 12px}
-.sticky .hint{margin:8px 0 0;text-align:center;font-size:12.5px;color:var(--sub);min-height:18px}
+.sticky .hint{margin:8px 0 0;text-align:center;font-size:12.5px;color:var(--sub)}
+.sticky .hint:empty{display:none}
 .sticky .hint.err{color:var(--danger)}

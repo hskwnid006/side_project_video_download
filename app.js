@@ -181,10 +181,6 @@ function render(post, items) {
 
 const baseName = (v, i, total) => `${v.site || 'x'}_${v.author}_${v.tid}${total > 1 ? '_' + (i + 1) : ''}`;
 const kindLabel = v => v.type === 'photo' ? '照片' : (v.gif ? 'GIF' : '影片');
-function countLabel(list) {
-  const p = list.filter(v => v.type === 'photo').length, m = list.length - p;
-  return [p ? `${p} 張照片` : '', m ? `${m} 支影片` : ''].filter(Boolean).join('、');
-}
 function onProgressFor(btn, bar, prefix = '') {
   return (got, all, phase) => {
     if (phase === 'convert') {
@@ -400,6 +396,7 @@ const IC_CK = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
 const IC_PHOTO = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>';
 function makeGrid(items) {
   const wrap = el('div', 'multi-wrap');
+  const card = el('div', 'card gridcard');   // 跟單支影片一樣：縮圖和下載按鈕包在同一個框框裡；「已選 n / N 個」放在框框上面
   const selbar = el('div', 'selbar');
   const cnt = el('span', 'cnt');
   const allBtn = el('button', 'link'); allBtn.type = 'button';
@@ -410,8 +407,8 @@ function makeGrid(items) {
   const btn = el('button', 'primary'); btn.type = 'button';
   const hint = el('p', 'hint');
   sticky.append(bar, btn, hint);
-  wrap.append(selbar, grid);
-  dockAction.appendChild(sticky);   // 下載按鈕放在下方輸入框的上面
+  card.append(grid, sticky);
+  wrap.append(selbar, card);
 
   const sel = new Set(items.map((_, i) => i));
   const files = new Map();   // 第幾個 → 下載好的檔案
@@ -453,7 +450,7 @@ function makeGrid(items) {
     if (need.length) {
       const f = need.filter(i => failed.has(i)).length;
       btn.textContent = f && f === need.length ? `重新下載失敗的 ${f} 個` : `下載選取的 ${list.length} 個`;
-      hint.textContent = countLabel(list.map(i => items[i]));
+      hint.textContent = '';   // 使用者覺得「n 張照片、n 支影片」多餘
       hint.classList.toggle('err', !!f);
       if (f) hint.textContent = `有 ${f} 個下載失敗，可以再按一次重試`;
       return;
@@ -461,7 +458,7 @@ function makeGrid(items) {
     hint.classList.remove('err');
     if (IS_PHONE) { btn.textContent = `存到相簿（${list.length} 個）`; hint.textContent = `再選「儲存 ${list.length} 個項目」`; }
     else if (savedKey === list.join(',')) { btn.className = 'outline'; btn.textContent = `再存一次（${list.length} 個）`; hint.textContent = `已存 ${list.length} 個到「下載」資料夾`; }
-    else { btn.textContent = `存到「下載」資料夾（${list.length} 個）`; hint.textContent = countLabel(list.map(i => items[i])); }
+    else { btn.textContent = `存到「下載」資料夾（${list.length} 個）`; hint.textContent = ''; }
   }
   allBtn.addEventListener('click', () => {
     if (busy) return;
@@ -514,7 +511,7 @@ function makeGrid(items) {
 // ---------- 輸入框 ----------
 function syncClear() { clearBtn.hidden = !urlIn.value; pasteBtn.hidden = !!urlIn.value; }
 urlIn.addEventListener('input', syncClear);
-clearBtn.addEventListener('click', () => { if (state.pendingReload && !state.busy) return location.reload(); urlIn.value = ''; syncClear(); showMsg(''); result.hidden = true; document.body.classList.remove('has-result'); list.textContent = ''; dockAction.textContent = ''; state.token++; state.lastQuery = ''; urlIn.focus(); });
+clearBtn.addEventListener('click', () => { if (state.pendingReload && !state.busy) return location.reload(); urlIn.value = ''; syncClear(); showMsg(''); result.hidden = true; document.body.classList.remove('has-result'); list.textContent = ''; dockAction.textContent = ''; state.token++; state.lastQuery = ''; urlIn.blur(); });   // 不要自動跳出鍵盤（使用者要求）
 form.addEventListener('submit', find);
 // 直接貼上網址就自動找
 // 不用按按鈕：貼上（或打完）網址就自動找
