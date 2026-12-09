@@ -233,11 +233,11 @@ function makeCard(v) {
       btn.disabled = false;
       if (IS_PHONE) {
         btn.textContent = '存到相簿';
-        setNote(`下載好了，選「${v.type === 'photo' ? '儲存影像' : '儲存影片'}」`, false, true);
+        setNote('');   // 下載成功不顯示小字（使用者要求）
       } else {
         saveToDisk(file);
         btn.className = 'outline'; btn.textContent = '再存一次';
-        setNote('已存到「下載」資料夾', false, true);
+        setNote('');
       }
     } catch (err) {
       file = null;
@@ -377,7 +377,7 @@ async function saveFiles(files, setNote) {
       if (i) await new Promise(r => setTimeout(r, 350));   // 一次存很多個時，Chrome 可能會問「要允許下載多個檔案嗎」→ 按允許
       saveToDisk(files[i]);
     }
-    setNote(files.length > 1 ? `已存 ${files.length} 個到「下載」資料夾` : '已存到「下載」資料夾', false, true);
+    setNote('');   // 下載成功不顯示小字（使用者要求）
     return true;
   }
   try {
@@ -456,8 +456,8 @@ function makeGrid(items) {
       return;
     }
     hint.classList.remove('err');
-    if (IS_PHONE) { btn.textContent = `存到相簿（${list.length} 個）`; hint.textContent = `再選「儲存 ${list.length} 個項目」`; }
-    else if (savedKey === list.join(',')) { btn.className = 'outline'; btn.textContent = `再存一次（${list.length} 個）`; hint.textContent = `已存 ${list.length} 個到「下載」資料夾`; }
+    if (IS_PHONE) { btn.textContent = `存到相簿（${list.length} 個）`; hint.textContent = ''; }
+    else if (savedKey === list.join(',')) { btn.className = 'outline'; btn.textContent = `再存一次（${list.length} 個）`; hint.textContent = ''; }
     else { btn.textContent = `存到「下載」資料夾（${list.length} 個）`; hint.textContent = ''; }
   }
   allBtn.addEventListener('click', () => {
