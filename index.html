@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="20261209_P4">
+<meta name="app-version" content="20261209_P5">
 <!-- 隱私：只連到這個網站自己、X 的貼文資料（api.fxtwitter.com）和影片／預覽圖（twimg.com）、自己的 IG 小伺服器（workers.dev）和 IG 的影片／預覽圖（cdninstagram.com、fbcdn.net）；沒有分析或追蹤 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data: https://pbs.twimg.com https://*.cdninstagram.com https://*.fbcdn.net; media-src 'self' blob:; connect-src 'self' https://api.fxtwitter.com https://video.twimg.com https://pbs.twimg.com https://vdl-ig.hskwnid006.workers.dev https://*.cdninstagram.com https://*.fbcdn.net; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
@@ -25,7 +25,7 @@
 <main class="wrap">
   <header class="top">
     <div class="mark">save<i>.</i></div>
-    <span class="ver" id="homeVer">20261209_P4</span>
+    <span class="ver" id="homeVer">20261209_P5</span>
   </header>
 
   <section class="hero" id="hero">
@@ -46,26 +46,26 @@
     </svg>
   </section>
 
+  <section id="result" hidden>
+    <div class="post">
+      <span class="pi" id="pi"><b id="piTxt"></b><img id="piImg" alt="" referrerpolicy="no-referrer" hidden></span>
+      <div class="pt"><p class="who" id="who"></p><p class="txt" id="txt"></p></div>
+    </div>
+    <div id="list" class="list"></div>
+  </section>
+
   <div class="dock" id="dock">
+    <div id="dockAction"></div>
     <form id="form" class="ask" autocomplete="off" novalidate>
       <div class="field">
         <input id="url" type="text" inputmode="url" placeholder="貼上 X 或 IG 的網址" enterkeyhint="go" spellcheck="false" autocapitalize="off" autocorrect="off">
         <button type="button" id="paste" class="chipbtn">貼上</button>
         <button type="button" id="clear" class="chipbtn x" aria-label="清除" hidden><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
-      <button type="submit" class="primary" id="go">找影片</button>
     </form>
     <p id="msg" class="msg" role="status" hidden></p>
     <div class="chips" id="chips"><span class="chip"><i></i>照片</span><span class="chip"><i></i>影片</span><span class="chip"><i></i>多張貼文</span></div>
   </div>
-
-  <section id="result" hidden>
-    <div class="post">
-      <span class="pi" id="pi"></span>
-      <div class="pt"><p class="who" id="who"></p><p class="txt" id="txt"></p></div>
-    </div>
-    <div id="list" class="list"></div>
-  </section>
 </main>
 <script src="app.js"></script>
 </body>

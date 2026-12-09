@@ -7,7 +7,7 @@
 // 不記錄任何東西。
 
 const $ = s => document.querySelector(s);
-const form = $('#form'), urlIn = $('#url'), goBtn = $('#go'), pasteBtn = $('#paste'), clearBtn = $('#clear');
+const form = $('#form'), urlIn = $('#url'), pasteBtn = $('#paste'), clearBtn = $('#clear'), dockAction = $('#dockAction');
 const msg = $('#msg'), result = $('#result'), list = $('#list');
 
 // 手機：用分享選單存到相簿；電腦：存到「下載」資料夾
@@ -130,25 +130,26 @@ async function find(e) {
   if (p.kind === 'igbad') return showMsg('這個 IG 網址不是貼文。請在貼文或 Reels 按「分享」→「複製連結」再貼上。', true);
   if (p.kind === 'bad') return showMsg('看不懂這個網址。請在 X 或 IG 的貼文按「分享」→「複製連結」再貼上。', true);
   const my = ++state.token;
-  goBtn.disabled = true; goBtn.textContent = '尋找中…';
-  showMsg('');
+  state.lastQuery = urlIn.value.trim();
+  dockAction.textContent = '';
+  showMsg('正在找…');
   try {
     if (p.kind === 'ig') {
       const post = await lookupIG(p.code);
       if (my !== state.token) return;
-      render({ who: post.author ? '@' + post.author : '', text: post.text }, post.items);
+      render({ who: post.author ? '@' + post.author : '', text: post.text, avatar: post.avatar }, post.items);
     } else {
       const tweet = await lookup(p.id);
       if (my !== state.token) return;
       const vids = collectItems(tweet);
       if (!vids.length) return showMsg('這則貼文沒有照片或影片。', true);
       const a = tweet.author || {};
-      render({ who: a.name ? `${a.name}  @${a.screen_name}` : '', text: tweet.text }, vids);
+      render({ who: a.name ? `${a.name}  @${a.screen_name}` : '', text: tweet.text, avatar: a.avatar_url }, vids);
     }
   } catch (err) {
     if (my === state.token) { document.body.classList.remove('has-result'); showMsg(err.message, true); }
   } finally {
-    if (my === state.token) { goBtn.disabled = false; goBtn.textContent = '找影片'; }
+    if (my === state.token && msg.textContent === '正在找…') showMsg('');
   }
 }
 
@@ -167,7 +168,13 @@ function render(post, items) {
   // 只有一個：大卡片；好幾個：縮圖格子＋勾選
   list.appendChild(items.length === 1 ? makeCard(items[0]) : makeGrid(items));
   result.classList.toggle('multi', items.length > 1);
-  $('#pi').textContent = ((post.who || '').replace(/^.*@/, '').trim()[0] || '·');
+  // 頭像：用 X／IG 上真正的大頭貼；讀不到時顯示帳號第一個字
+  const piImg = $('#piImg'), piTxt = $('#piTxt');
+  piTxt.textContent = ((post.who || '').replace(/^.*@/, '').trim()[0] || '·');
+  piImg.hidden = true; piTxt.hidden = false;
+  piImg.onload = () => { piImg.hidden = false; piTxt.hidden = true; };
+  piImg.onerror = () => { piImg.hidden = true; piTxt.hidden = false; };
+  if (post.avatar) piImg.src = post.avatar; else piImg.removeAttribute('src');
   document.body.classList.add('has-result');
   result.hidden = false;
 }
@@ -403,7 +410,8 @@ function makeGrid(items) {
   const btn = el('button', 'primary'); btn.type = 'button';
   const hint = el('p', 'hint');
   sticky.append(bar, btn, hint);
-  wrap.append(selbar, grid, sticky);
+  wrap.append(selbar, grid);
+  dockAction.appendChild(sticky);   // 下載按鈕放在下方輸入框的上面
 
   const sel = new Set(items.map((_, i) => i));
   const files = new Map();   // 第幾個 → 下載好的檔案
@@ -506,14 +514,24 @@ function makeGrid(items) {
 // ---------- 輸入框 ----------
 function syncClear() { clearBtn.hidden = !urlIn.value; pasteBtn.hidden = !!urlIn.value; }
 urlIn.addEventListener('input', syncClear);
-clearBtn.addEventListener('click', () => { if (state.pendingReload && !state.busy) return location.reload(); urlIn.value = ''; syncClear(); showMsg(''); result.hidden = true; document.body.classList.remove('has-result'); list.textContent = ''; state.token++; goBtn.disabled = false; goBtn.textContent = '找影片'; urlIn.focus(); });
+clearBtn.addEventListener('click', () => { if (state.pendingReload && !state.busy) return location.reload(); urlIn.value = ''; syncClear(); showMsg(''); result.hidden = true; document.body.classList.remove('has-result'); list.textContent = ''; dockAction.textContent = ''; state.token++; state.lastQuery = ''; urlIn.focus(); });
 form.addEventListener('submit', find);
 // 直接貼上網址就自動找
-urlIn.addEventListener('paste', () => setTimeout(() => { syncClear(); if (parseInput(urlIn.value).kind === 'x') find(); }, 0));
+// 不用按按鈕：貼上（或打完）網址就自動找
+let autoTimer = 0;
+function autoFind(delay) {
+  clearTimeout(autoTimer);
+  autoTimer = setTimeout(() => {
+    const k = parseInput(urlIn.value).kind;
+    if ((k === 'x' || k === 'ig') && urlIn.value.trim() !== state.lastQuery) find();
+  }, delay);
+}
+urlIn.addEventListener('paste', () => setTimeout(() => { syncClear(); autoFind(0); }, 0));
+urlIn.addEventListener('input', () => autoFind(600));
 pasteBtn.addEventListener('click', async () => {
   let t = '';
   try { t = await navigator.clipboard.readText(); } catch (e) { t = ''; }
-  if (!t) { urlIn.focus(); return showMsg('讀不到剪貼簿。請在上面的輸入框長按（電腦按右鍵）選「貼上」。'); }
+  if (!t) { urlIn.focus(); return showMsg('讀不到剪貼簿。請在輸入框長按（電腦按右鍵）選「貼上」。'); }
   urlIn.value = t.trim(); syncClear();
   find();
 });

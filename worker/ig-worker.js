@@ -64,7 +64,7 @@ async function igLookup(input, debug) {
           if (!debug) delete o._dbg;
           return o;
         });
-        const out = { items, videos: items.filter(it => it.type === 'video'), author: res.author || (meta && meta.author), text: res.text || (meta && meta.text), via: name };
+        const out = { items, videos: items.filter(it => it.type === 'video'), author: res.author || (meta && meta.author), avatar: res.avatar || (meta && meta.avatar), text: res.text || (meta && meta.text), via: name };
         return debug ? { ...out, tries } : out;
       }
       if (res && !meta) meta = res;
@@ -97,7 +97,7 @@ function fromProduct(p) {
     else if (!v.w) { v.w = it.original_width; v.h = it.original_height; }
     items.push(v);
   }
-  return { items, author: p.user && p.user.username, text: p.caption && p.caption.text };
+  return { items, author: p.user && p.user.username, avatar: p.user && (p.user.profile_pic_url || (p.user.hd_profile_pic_url_info && p.user.hd_profile_pic_url_info.url)), text: p.caption && p.caption.text };
 }
 function parseDash(xml) {
   if (!xml || typeof xml !== 'string') return null;
@@ -132,7 +132,7 @@ function fromShortcodeMedia(m) {
     return { type: 'photo', url: (res[0] && res[0].src) || n.display_url, w: (res[0] && res[0].config_width) || w, h: (res[0] && res[0].config_height) || h, thumb: ((res.find(r => r.config_width <= 640) || res[0] || {}).src) || n.display_url };
   });
   const cap = m.edge_media_to_caption && m.edge_media_to_caption.edges[0];
-  return { items, pending, author: m.owner && m.owner.username, text: cap && cap.node.text };
+  return { items, pending, author: m.owner && m.owner.username, avatar: m.owner && m.owner.profile_pic_url, text: cap && cap.node.text };
 }
 
 // 找法 1：IG 給別的網站嵌入用的頁面（不用登入）
