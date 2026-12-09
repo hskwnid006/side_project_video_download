@@ -2,9 +2,9 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="20261209_P1">
-<!-- 隱私：只連到這個網站自己、讀貼文資料的 api.fxtwitter.com、X 的影片（video.twimg.com）和預覽圖（pbs.twimg.com）；沒有 CDN、沒有分析或追蹤 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data: https://pbs.twimg.com; media-src 'self' blob:; connect-src 'self' https://api.fxtwitter.com https://video.twimg.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="app-version" content="20261209_P2">
+<!-- 隱私：只連到這個網站自己、X 的貼文資料（api.fxtwitter.com）和影片／預覽圖（twimg.com）、自己的 IG 小伺服器（workers.dev）和 IG 的影片／預覽圖（cdninstagram.com、fbcdn.net）；沒有分析或追蹤 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data: https://pbs.twimg.com https://*.cdninstagram.com https://*.fbcdn.net; media-src 'self' blob:; connect-src 'self' https://api.fxtwitter.com https://video.twimg.com https://vdl-ig.hskwnid006.workers.dev https://*.cdninstagram.com https://*.fbcdn.net; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,viewport-fit=cover,user-scalable=no">
@@ -25,14 +25,14 @@
 <body>
 <main class="wrap">
   <header class="hd">
-    <p class="lbl" id="homeVer">Video Download · 20261209_P1</p>
+    <p class="lbl" id="homeVer">Video Download · 20261209_P2</p>
     <h1>影片下載</h1>
-    <p class="lead">貼上 X（推特）貼文的網址，<br>下載裡面的影片。</p>
+    <p class="lead">貼上 X（推特）或 Instagram<br>貼文的網址，下載裡面的影片。</p>
   </header>
 
   <form id="form" class="ask" autocomplete="off" novalidate>
     <div class="field">
-      <input id="url" type="text" inputmode="url" placeholder="https://x.com/…/status/…" enterkeyhint="go" spellcheck="false" autocapitalize="off" autocorrect="off">
+      <input id="url" type="text" inputmode="url" placeholder="貼上 X 或 IG 的網址" enterkeyhint="go" spellcheck="false" autocapitalize="off" autocorrect="off">
       <button type="button" id="clear" class="x" aria-label="清除" hidden><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
     <div class="row">
@@ -51,7 +51,7 @@
     <div id="list" class="list"></div>
   </section>
 
-  <p class="foot lbl" id="foot">X · Original quality</p>
+  <p class="foot lbl" id="foot">X · Instagram · Original quality</p>
 </main>
 <script src="app.js"></script>
 </body>

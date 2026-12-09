@@ -1,8 +1,9 @@
 'use strict';
 // 影片下載：貼上 X（推特）貼文網址 → 用 api.fxtwitter.com 讀出貼文裡的影片 → 直接從 X 的影片伺服器（video.twimg.com）下載。
+// IG：問自己的 Cloudflare 小伺服器找出影片網址 → 直接從 IG 的影片伺服器下載（不行才請小伺服器轉傳）。
 // 手機（iPhone）：下載完按「存到相簿」，跳出分享選單選「儲存影片」。
 // 電腦：下載完直接存到瀏覽器的「下載」資料夾。
-// 不經過其他網站、不記錄任何東西。
+// 不記錄任何東西。
 
 const $ = s => document.querySelector(s);
 const form = $('#form'), urlIn = $('#url'), goBtn = $('#go'), pasteBtn = $('#paste'), clearBtn = $('#clear');
@@ -31,7 +32,9 @@ function parseInput(text) {
   if (!t) return { kind: 'empty' };
   const m = t.match(/(?:^|[\/.\s])(?:twitter|x|fxtwitter|vxtwitter|fixupx|fixvx|twittpr|nitter)\.(?:com|net)\/(?:i\/web\/|i\/|[A-Za-z0-9_]{1,30}\/)?status(?:es)?\/(\d{1,25})/i);
   if (m) return { kind: 'x', id: m[1] };
-  if (/instagram\.com|instagr\.am/i.test(t)) return { kind: 'ig' };
+  const ig = t.match(/instagram\.com\/(?:[A-Za-z0-9_.]+\/)?(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i);
+  if (ig) return { kind: 'ig', code: ig[1] };
+  if (/instagram\.com|instagr\.am/i.test(t)) return { kind: 'igbad' };
   if (/^\d{10,25}$/.test(t)) return { kind: 'x', id: t };
   return { kind: 'bad' };
 }
@@ -41,7 +44,7 @@ function fmtDur(sec) {
   const s = Math.round(sec), m = Math.floor(s / 60);
   return `${m}:${String(s % 60).padStart(2, '0')}`;
 }
-function fmtMB(bytes) { return (bytes / 1048576).toFixed(bytes >= 104857600 ? 0 : 1) + ' MB'; }
+function fmtMB(bytes) { return bytes < 1048576 ? Math.max(1, Math.round(bytes / 1024)) + ' KB' : (bytes / 1048576).toFixed(bytes >= 104857600 ? 0 : 1) + ' MB'; }
 
 // 選畫質最好的 mp4
 function bestMp4(v) {
@@ -69,6 +72,28 @@ function collectVideos(tweet) {
   return out;
 }
 
+// Instagram：問自己的 Cloudflare 小伺服器（worker/ig-worker.js），它會假裝成一般瀏覽器去 IG 找影片的真實網址
+const IG_WORKER = 'https://vdl-ig.hskwnid006.workers.dev';
+async function lookupIG(code) {
+  let data;
+  for (let i = 0; i < 2; i++) {   // IG 偶爾暫時擋住：自動再試一次
+    if (i) await new Promise(r => setTimeout(r, 1500));
+    try {
+      const res = await fetch(`${IG_WORKER}/ig?url=${encodeURIComponent('https://www.instagram.com/p/' + code + '/')}`, { cache: 'no-store' });
+      data = await res.json();
+    } catch (e) {
+      throw new Error(navigator.onLine === false ? '現在沒有網路，連上網路後再試一次。' : '讀不到這則貼文，等一下再試一次。');
+    }
+    if (!data || data.error !== 'not_found') break;
+  }
+  if (data && data.videos && data.videos.length) {
+    data.videos = data.videos.map(v => ({ ...v, site: 'ig', author: data.author || 'ig', tid: code }));
+    return data;
+  }
+  if (data && data.error === 'no_video') throw new Error('這則貼文沒有影片。');
+  throw new Error('IG 暫時不給讀（可能是私人帳號，或 IG 暫時擋住）。等幾分鐘再試一次。');
+}
+
 async function lookup(id) {
   let res, data;
   try {
@@ -89,18 +114,25 @@ async function find(e) {
   urlIn.blur();
   const p = parseInput(urlIn.value);
   result.hidden = true; list.textContent = '';
-  if (p.kind === 'empty') return showMsg('先貼上 X 貼文的網址。', true);
-  if (p.kind === 'ig') return showMsg('Instagram 之後才會支援，目前只能下載 X（推特）的影片。', true);
-  if (p.kind === 'bad') return showMsg('看不懂這個網址。請在 X 的貼文按「分享」→「複製連結」再貼上。', true);
+  if (p.kind === 'empty') return showMsg('先貼上 X 或 IG 貼文的網址。', true);
+  if (p.kind === 'igbad') return showMsg('這個 IG 網址不是貼文。請在貼文或 Reels 按「分享」→「複製連結」再貼上。', true);
+  if (p.kind === 'bad') return showMsg('看不懂這個網址。請在 X 或 IG 的貼文按「分享」→「複製連結」再貼上。', true);
   const my = ++state.token;
   goBtn.disabled = true; goBtn.textContent = '尋找中…';
   showMsg('');
   try {
-    const tweet = await lookup(p.id);
-    if (my !== state.token) return;
-    const vids = collectVideos(tweet);
-    if (!vids.length) return showMsg('這則貼文沒有影片。', true);
-    render(tweet, vids);
+    if (p.kind === 'ig') {
+      const post = await lookupIG(p.code);
+      if (my !== state.token) return;
+      render({ who: post.author ? '@' + post.author : '', text: post.text }, post.videos);
+    } else {
+      const tweet = await lookup(p.id);
+      if (my !== state.token) return;
+      const vids = collectVideos(tweet);
+      if (!vids.length) return showMsg('這則貼文沒有影片。', true);
+      const a = tweet.author || {};
+      render({ who: a.name ? `${a.name}  @${a.screen_name}` : '', text: tweet.text }, vids);
+    }
   } catch (err) {
     if (my === state.token) showMsg(err.message, true);
   } finally {
@@ -115,10 +147,9 @@ function el(tag, cls, text) {
   return n;
 }
 
-function render(tweet, vids) {
-  const a = tweet.author || {};
-  $('#who').textContent = a.name ? `${a.name}  @${a.screen_name}` : '';
-  $('#txt').textContent = (tweet.text || '').trim();
+function render(post, vids) {
+  $('#who').textContent = post.who || '';
+  $('#txt').textContent = (post.text || '').trim();
   $('#txt').hidden = !$('#txt').textContent;
   list.textContent = '';
   vids.forEach((v, i) => list.appendChild(makeCard(v, i, vids.length)));
@@ -137,8 +168,8 @@ function makeCard(v, i, total) {
   const info = el('div', 'info');
   const label = (v.gif ? 'GIF' : '影片') + (total > 1 ? ` ${i + 1}` : '') + (v.fromQuote ? '（引用的貼文）' : '');
   info.appendChild(el('span', 'name', label));
-  const q = v.w && v.h ? `${Math.min(v.w, v.h)}p` : '';
-  const meta = el('span', 'meta', q);
+  const qOf = () => v.w && v.h ? `${Math.min(v.w, v.h)}p` : '';
+  const meta = el('span', 'meta', qOf());
   info.appendChild(meta);
   card.appendChild(info);
 
@@ -150,7 +181,7 @@ function makeCard(v, i, total) {
   act.append(bar, btn, note);
   card.appendChild(act);
 
-  const name = `x_${v.author}_${v.tid}${total > 1 ? '_' + (i + 1) : ''}.mp4`;
+  const name = `${v.site || 'x'}_${v.author}_${v.tid}${total > 1 ? '_' + (i + 1) : ''}.mp4`;
   let file = null;
   const setNote = (t, err) => { note.textContent = t; note.classList.toggle('err', !!err); note.hidden = !t; };
 
@@ -159,11 +190,16 @@ function makeCard(v, i, total) {
     btn.disabled = true; btn.textContent = '下載中…'; bar.hidden = false; setNote('');
     state.busy++;
     try {
-      file = await download(v.url, name, (got, all) => {
+      file = await download(v, name, (got, all, phase) => {
+        if (phase === 'convert') {
+          bar.firstChild.style.width = `${Math.min(100, got * 100)}%`;
+          btn.textContent = `轉成高畫質 mp4 ${Math.floor(got * 100)}%`;
+          return;
+        }
         bar.firstChild.style.width = all ? `${Math.min(100, got / all * 100)}%` : '100%';
         btn.textContent = all ? `下載中 ${Math.floor(got / all * 100)}%` : `下載中 ${fmtMB(got)}`;
       });
-      meta.textContent = [q, fmtMB(file.size)].filter(Boolean).join(' · ');
+      meta.textContent = [qOf(), fmtMB(file.size)].filter(Boolean).join(' · ');
       bar.hidden = true;
       btn.disabled = false;
       if (IS_PHONE) {
@@ -185,9 +221,92 @@ function makeCard(v, i, total) {
   return card;
 }
 
-async function download(url, name, onProgress) {
-  const res = await fetch(url, { referrerPolicy: 'no-referrer' });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
+// 把 IG 的「畫面」和「聲音」兩個檔合成一支 mp4（不重新壓縮，畫質不變，很快）。用「媒體編輯」也在用的 Mediabunny。
+let MB = null;
+const loadMB = async () => MB || (MB = await import('./vendor/mediabunny.min.mjs'));
+async function fetchBlob(url, onBytes) {
+  let res;
+  try {
+    res = await fetch(url, { referrerPolicy: 'no-referrer' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+  } catch (e) {
+    res = await fetch(`${IG_WORKER}/video?u=${encodeURIComponent(url)}`);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+  }
+  if (!res.body || !res.body.getReader) { const b = await res.blob(); onBytes(b.size); return b; }
+  const reader = res.body.getReader(); const parts = [];
+  for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); onBytes(value.length); }
+  return new Blob(parts, { type: 'video/mp4' });
+}
+async function downloadDash(d, name, onProgress, transcode) {
+  const all = (d.video.size || 0) + ((d.audio && d.audio.size) || 0);
+  let got = 0;
+  const tick = n => { got += n; onProgress(got, all >= got ? all : 0); };
+  const [mb, vBlob, aBlob] = await Promise.all([loadMB(), fetchBlob(d.video.url, tick), d.audio ? fetchBlob(d.audio.url, tick) : null]);
+  const vIn = new mb.Input({ source: new mb.BlobSource(vBlob), formats: mb.ALL_FORMATS });
+  const vt = await vIn.getPrimaryVideoTrack();
+  if (!vt) throw new Error('no video track');
+  const aIn = aBlob ? new mb.Input({ source: new mb.BlobSource(aBlob), formats: mb.ALL_FORMATS }) : null;
+  const at = aIn ? await aIn.getPrimaryAudioTrack() : null;
+  const out = new mb.Output({ format: new mb.Mp4OutputFormat({ fastStart: 'in-memory' }), target: new mb.BufferTarget() });
+  const vSrc = new mb.EncodedVideoPacketSource(vt.codec);
+  out.addVideoTrack(vSrc, { rotation: vt.rotation });
+  const aSrc = at ? new mb.EncodedAudioPacketSource(at.codec) : null;
+  if (aSrc) out.addAudioTrack(aSrc);
+  await out.start();
+  const pump = async (track, src, isVideo) => {
+    const cfg = await track.getDecoderConfig();
+    let first = true;
+    for await (const pkt of new mb.EncodedPacketSink(track).packets()) {
+      await src.add(pkt, first ? { decoderConfig: cfg } : undefined);
+      first = false;
+    }
+    src.close();
+  };
+  await Promise.all([pump(vt, vSrc, true), at ? pump(at, aSrc, false) : null]);
+  await out.finalize();
+  if (!transcode) return new File([out.target.buffer], name, { type: 'video/mp4' });
+  // 最高畫質是 VP9：iPhone「照片」不一定能存，在這台裝置上轉成 H.264（畫質很高的設定）
+  if (!(await mb.canEncodeVideo('avc', { width: vt.displayWidth, height: vt.displayHeight }))) throw new Error('這台裝置不能轉 H.264');
+  onProgress(0, 0, 'convert');
+  const out2 = new mb.Output({ format: new mb.Mp4OutputFormat({ fastStart: 'in-memory' }), target: new mb.BufferTarget() });
+  const conv = await mb.Conversion.init({
+    input: new mb.Input({ source: new mb.BufferSource(out.target.buffer), formats: mb.ALL_FORMATS }),
+    output: out2,
+    video: { codec: 'avc', bitrate: mb.QUALITY_HIGH, forceTranscode: true },
+    audio: { codec: 'aac' },
+  });
+  if (!conv.isValid) throw new Error('不能轉檔：' + conv.discardedTracks.map(t => t.reason).join(','));
+  conv.onProgress = p => onProgress(p, 1, 'convert');
+  await conv.execute();
+  return new File([out2.target.buffer], name, { type: 'video/mp4' });
+}
+
+async function download(v, name, onProgress) {
+  const d = v.dash;
+  if (d) {
+    delete v.dash;   // 按「重新下載」時不再重試失敗過的做法
+    if (d.hq) {
+      try { return await downloadDash({ video: d.hq, audio: d.audio }, name, onProgress, true); }
+      catch (e) { console.warn('高畫質轉檔失敗，改用 H.264 版', e); }
+    }
+    if (d.video) {
+      v.w = d.video.w; v.h = d.video.h;
+      try { return await downloadDash({ video: d.video, audio: d.audio }, name, onProgress, false); }
+      catch (e) { console.warn('DASH 合成失敗，改下載一般版', e); }
+    }
+    v.w = v.h = 0;
+  }
+  let res;
+  try {
+    res = await fetch(v.url, { referrerPolicy: 'no-referrer' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+  } catch (e) {
+    if (v.site !== 'ig') throw e;
+    // IG 的影片伺服器偶爾不讓直接讀：改請小伺服器轉傳
+    res = await fetch(`${IG_WORKER}/video?u=${encodeURIComponent(v.url)}`);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+  }
   const all = +res.headers.get('content-length') || 0;
   let blob;
   if (res.body && res.body.getReader) {
