@@ -4,7 +4,7 @@
 格式為台灣日期＋當天序號：YYYYMMDD_P0、YYYYMMDD_P1…（跨日從 P0 重新起算）。
 會同步更新四個地方：
 - index.html 的 <meta name="app-version">
-- index.html 首頁的 #homeVer（Video Download · 版本號）
+- index.html 首頁右上角的 #homeVer（版本號）
 - sw.js 的 CACHE 名稱（離線用的暫存）
 - version.json（網站會定期檢查它）
 
@@ -35,7 +35,7 @@ index = root / "index.html"
 html = index.read_text(encoding="utf-8")
 html, n = re.subn(r'(<meta name="app-version" content=")[^"]*(")', rf"\g<1>{version}\2", html)
 assert n == 1, "index.html 找不到 app-version"
-html, n = re.subn(r'(<p class="lbl" id="homeVer">Video Download · )[^<]*(</p>)', rf"\g<1>{version}\2", html)
+html, n = re.subn(r'(<span class="ver" id="homeVer">)[^<]*(</span>)', rf"\g<1>{version}\2", html)
 assert n == 1, "index.html 找不到 #homeVer"
 index.write_text(html, encoding="utf-8")
 

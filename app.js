@@ -125,6 +125,7 @@ async function find(e) {
   urlIn.blur();
   const p = parseInput(urlIn.value);
   result.hidden = true; list.textContent = '';
+  if (p.kind !== 'x' && p.kind !== 'ig') document.body.classList.remove('has-result');
   if (p.kind === 'empty') return showMsg('先貼上 X 或 IG 貼文的網址。', true);
   if (p.kind === 'igbad') return showMsg('這個 IG 網址不是貼文。請在貼文或 Reels 按「分享」→「複製連結」再貼上。', true);
   if (p.kind === 'bad') return showMsg('看不懂這個網址。請在 X 或 IG 的貼文按「分享」→「複製連結」再貼上。', true);
@@ -145,7 +146,7 @@ async function find(e) {
       render({ who: a.name ? `${a.name}  @${a.screen_name}` : '', text: tweet.text }, vids);
     }
   } catch (err) {
-    if (my === state.token) showMsg(err.message, true);
+    if (my === state.token) { document.body.classList.remove('has-result'); showMsg(err.message, true); }
   } finally {
     if (my === state.token) { goBtn.disabled = false; goBtn.textContent = '找影片'; }
   }
@@ -166,6 +167,8 @@ function render(post, items) {
   // 只有一個：大卡片；好幾個：縮圖格子＋勾選
   list.appendChild(items.length === 1 ? makeCard(items[0]) : makeGrid(items));
   result.classList.toggle('multi', items.length > 1);
+  $('#pi').textContent = ((post.who || '').replace(/^.*@/, '').trim()[0] || '·');
+  document.body.classList.add('has-result');
   result.hidden = false;
 }
 
@@ -214,7 +217,7 @@ function makeCard(v) {
 
   const name = baseName(v, 0, 1);
   let file = null;
-  const setNote = (t, err) => { note.textContent = t; note.classList.toggle('err', !!err); note.hidden = !t; };
+  const setNote = (t, err, ok) => { note.textContent = t; note.classList.toggle('err', !!err); note.classList.toggle('ok', !!ok); note.hidden = !t; };
 
   btn.addEventListener('click', async () => {
     if (file) return saveFiles([file], setNote);
@@ -227,11 +230,11 @@ function makeCard(v) {
       btn.disabled = false;
       if (IS_PHONE) {
         btn.textContent = '存到相簿';
-        setNote(`下載好了。按「存到相簿」，再選「${v.type === 'photo' ? '儲存影像' : '儲存影片'}」。`);
+        setNote(`下載好了，選「${v.type === 'photo' ? '儲存影像' : '儲存影片'}」`, false, true);
       } else {
         saveToDisk(file);
         btn.className = 'outline'; btn.textContent = '再存一次';
-        setNote('已存到「下載」資料夾。');
+        setNote('已存到「下載」資料夾', false, true);
       }
     } catch (err) {
       file = null;
@@ -371,12 +374,12 @@ async function saveFiles(files, setNote) {
       if (i) await new Promise(r => setTimeout(r, 350));   // 一次存很多個時，Chrome 可能會問「要允許下載多個檔案嗎」→ 按允許
       saveToDisk(files[i]);
     }
-    setNote(files.length > 1 ? `已存 ${files.length} 個到「下載」資料夾。` : '已存到「下載」資料夾。');
+    setNote(files.length > 1 ? `已存 ${files.length} 個到「下載」資料夾` : '已存到「下載」資料夾', false, true);
     return true;
   }
   try {
     await navigator.share({ files });
-    setNote('完成。存好的照片和影片在「照片」裡。');
+    setNote('完成，存好的照片和影片在「照片」裡', false, true);
     return true;
   } catch (err) {
     if (err && err.name === 'AbortError') return false;   // 自己按了取消
@@ -501,9 +504,9 @@ function makeGrid(items) {
 }
 
 // ---------- 輸入框 ----------
-function syncClear() { clearBtn.hidden = !urlIn.value; }
+function syncClear() { clearBtn.hidden = !urlIn.value; pasteBtn.hidden = !!urlIn.value; }
 urlIn.addEventListener('input', syncClear);
-clearBtn.addEventListener('click', () => { if (state.pendingReload && !state.busy) return location.reload(); urlIn.value = ''; syncClear(); showMsg(''); result.hidden = true; list.textContent = ''; state.token++; goBtn.disabled = false; goBtn.textContent = '找影片'; urlIn.focus(); });
+clearBtn.addEventListener('click', () => { if (state.pendingReload && !state.busy) return location.reload(); urlIn.value = ''; syncClear(); showMsg(''); result.hidden = true; document.body.classList.remove('has-result'); list.textContent = ''; state.token++; goBtn.disabled = false; goBtn.textContent = '找影片'; urlIn.focus(); });
 form.addEventListener('submit', find);
 // 直接貼上網址就自動找
 urlIn.addEventListener('paste', () => setTimeout(() => { syncClear(); if (parseInput(urlIn.value).kind === 'x') find(); }, 0));

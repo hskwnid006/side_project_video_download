@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="20261209_P3">
+<meta name="app-version" content="20261209_P4">
 <!-- 隱私：只連到這個網站自己、X 的貼文資料（api.fxtwitter.com）和影片／預覽圖（twimg.com）、自己的 IG 小伺服器（workers.dev）和 IG 的影片／預覽圖（cdninstagram.com、fbcdn.net）；沒有分析或追蹤 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data: https://pbs.twimg.com https://*.cdninstagram.com https://*.fbcdn.net; media-src 'self' blob:; connect-src 'self' https://api.fxtwitter.com https://video.twimg.com https://pbs.twimg.com https://vdl-ig.hskwnid006.workers.dev https://*.cdninstagram.com https://*.fbcdn.net; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
@@ -12,9 +12,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="影片下載">
-<meta name="theme-color" content="#F5F5F7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
-<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#FFFFFF">
+<meta name="color-scheme" content="light">
 <link rel="apple-touch-icon" href="app-icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="app-icon-192.png">
 <link rel="manifest" href="manifest.json">
@@ -24,34 +23,49 @@
 </head>
 <body>
 <main class="wrap">
-  <header class="hd">
-    <p class="lbl" id="homeVer">Video Download · 20261209_P3</p>
-    <h1>影片下載</h1>
-    <p class="lead">貼上 X（推特）或 Instagram<br>貼文的網址，下載照片和影片。</p>
+  <header class="top">
+    <div class="mark">save<i>.</i></div>
+    <span class="ver" id="homeVer">20261209_P4</span>
   </header>
 
-  <form id="form" class="ask" autocomplete="off" novalidate>
-    <div class="field">
-      <input id="url" type="text" inputmode="url" placeholder="貼上 X 或 IG 的網址" enterkeyhint="go" spellcheck="false" autocapitalize="off" autocorrect="off">
-      <button type="button" id="clear" class="x" aria-label="清除" hidden><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-    </div>
-    <div class="row">
-      <button type="button" class="outline" id="paste"><svg class="ic" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4.5V3.5h6v1"/></svg>貼上</button>
-      <button type="submit" class="primary" id="go">找影片</button>
-    </div>
-  </form>
+  <section class="hero" id="hero">
+    <h1>看到喜歡的，<br>就存下來。</h1>
+    <!-- 單線插圖：手機＋站在上面的小鳥（2026/12/09 使用者選的 B 款，參考 stoic） -->
+    <svg class="art" viewBox="0 0 240 240" aria-hidden="true">
+      <path d="M40 196c30-6 52-6 80 0s52 6 80 0"/>
+      <rect x="84" y="58" width="72" height="128" rx="16"/>
+      <path d="M108 70h24"/>
+      <rect x="96" y="88" width="48" height="36" rx="5"/>
+      <path class="acc-fill" d="M113 99v14l11-7z"/>
+      <path class="acc" d="M120 134v26M110 151l10 10 10-10"/>
+      <path class="ink-fill" d="M150 58c-2-9 4-17 13-18 6-1 11 2 13 6l9 1-7 4c1 9-6 16-15 16-5 0-9-2-11-5l-12 4z"/>
+      <circle class="eye" cx="168" cy="47" r="1.6"/>
+      <path d="M164 64l-2 6M170 64l1 6"/>
+      <path d="M52 92c8-4 16-4 22 2M44 112c6-2 12-1 16 3"/>
+      <path d="M186 112c6-4 14-4 20 0"/>
+    </svg>
+  </section>
 
-  <p id="msg" class="msg" role="status" hidden></p>
+  <div class="dock" id="dock">
+    <form id="form" class="ask" autocomplete="off" novalidate>
+      <div class="field">
+        <input id="url" type="text" inputmode="url" placeholder="貼上 X 或 IG 的網址" enterkeyhint="go" spellcheck="false" autocapitalize="off" autocorrect="off">
+        <button type="button" id="paste" class="chipbtn">貼上</button>
+        <button type="button" id="clear" class="chipbtn x" aria-label="清除" hidden><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <button type="submit" class="primary" id="go">找影片</button>
+    </form>
+    <p id="msg" class="msg" role="status" hidden></p>
+    <div class="chips" id="chips"><span class="chip"><i></i>照片</span><span class="chip"><i></i>影片</span><span class="chip"><i></i>多張貼文</span></div>
+  </div>
 
   <section id="result" hidden>
     <div class="post">
-      <p class="who" id="who"></p>
-      <p class="txt" id="txt"></p>
+      <span class="pi" id="pi"></span>
+      <div class="pt"><p class="who" id="who"></p><p class="txt" id="txt"></p></div>
     </div>
     <div id="list" class="list"></div>
   </section>
-
-  <p class="foot lbl" id="foot">X · Instagram · Original quality</p>
 </main>
 <script src="app.js"></script>
 </body>
