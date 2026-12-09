@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="app-version" content="20261209_P0">
+<meta name="app-version" content="20261209_P1">
 <!-- 隱私：只連到這個網站自己、讀貼文資料的 api.fxtwitter.com、X 的影片（video.twimg.com）和預覽圖（pbs.twimg.com）；沒有 CDN、沒有分析或追蹤 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data: https://pbs.twimg.com; media-src 'self' blob:; connect-src 'self' https://api.fxtwitter.com https://video.twimg.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
@@ -12,8 +12,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="影片下載">
-<meta name="theme-color" content="#F5F5F7">
-<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#F5F5F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
 <link rel="apple-touch-icon" href="app-icon-180.png">
 <link rel="icon" type="image/png" sizes="192x192" href="app-icon-192.png">
 <link rel="manifest" href="manifest.json">
@@ -24,7 +25,7 @@
 <body>
 <main class="wrap">
   <header class="hd">
-    <p class="lbl" id="homeVer">Video Download · 20261209_P0</p>
+    <p class="lbl" id="homeVer">Video Download · 20261209_P1</p>
     <h1>影片下載</h1>
     <p class="lead">貼上 X（推特）貼文的網址，<br>下載裡面的影片。</p>
   </header>
