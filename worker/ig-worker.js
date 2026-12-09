@@ -51,49 +51,53 @@ async function igLookup(input, debug) {
   const code = shortcodeOf(input);
   if (!code) return { error: 'bad_url' };
   const tries = [];
-  let meta = null;   // 嵌入頁拿得到作者、文字、縮圖（Reels 拿不到影片）
-  let noVideo = false;
+  let meta = null;   // 嵌入頁拿得到作者、文字、縮圖（Reels 的影片拿不到）
   // 順序：嵌入頁（最不會被擋）→ 貼文頁（拿得到 Reels，但常被限流）→ GraphQL
   for (const [name, fn] of [['embed', viaEmbed], ['page', viaPage], ['graphql', viaGraphql]]) {
     try {
       const r = await fn(code);
       tries.push({ name, ...r.debug });
       const res = r.result;
-      if (res && res.videos.length) {
-        const out = { ...res, author: res.author || (meta && meta.author), text: res.text || (meta && meta.text), via: name };
-        out.videos = out.videos.map((v, i) => { const o = { ...v, thumb: v.thumb || (meta && meta.thumbs && meta.thumbs[i]) }; if (!debug) delete o._dbg; return o; });
-        delete out.noVideo; delete out.thumbs; delete out.isVideo;
+      if (res && res.items.length && !res.pending) {
+        const items = res.items.map((it, i) => {
+          const o = { ...it, thumb: it.thumb || (meta && meta.items[i] && meta.items[i].thumb) };
+          if (!debug) delete o._dbg;
+          return o;
+        });
+        const out = { items, videos: items.filter(it => it.type === 'video'), author: res.author || (meta && meta.author), text: res.text || (meta && meta.text), via: name };
         return debug ? { ...out, tries } : out;
       }
       if (res && !meta) meta = res;
-      if (res && res.noVideo && !res.isVideo) noVideo = true;
     } catch (e) {
       tries.push({ name, error: String(e && e.message || e) });
     }
-    if (noVideo) break;   // 確定是照片貼文，不用再試
   }
-  const err = noVideo ? 'no_video' : 'not_found';
+  const err = meta && !meta.items.length ? 'no_media' : 'not_found';
   return debug ? { error: err, tries } : { error: err };
 }
 
-// 從 IG 的資料結構整理出影片清單（支援多張的貼文）
+// 從 IG 的資料結構整理出照片和影片清單（照貼文裡的順序，支援多張的貼文）
 function fromProduct(p) {
-  const items = p.carousel_media && p.carousel_media.length ? p.carousel_media : [p];
-  const videos = [];
-  for (const it of items) {
+  const list = p.carousel_media && p.carousel_media.length ? p.carousel_media : [p];
+  const items = [];
+  for (const it of list) {
+    const cands = ((it.image_versions2 && it.image_versions2.candidates) || []).slice().sort((a, b) => (b.width || 0) - (a.width || 0));
+    const img = cands[0];
     const vv = it.video_versions;
-    if (!vv || !vv.length) continue;
+    if (!vv || !vv.length) {
+      if (img && img.url) items.push({ type: 'photo', url: img.url, w: img.width, h: img.height, thumb: (cands.find(c => c.width && c.width <= 640) || img).url });
+      continue;
+    }
     const best = [...vv].sort((a, b) => (b.width * b.height || 0) - (a.width * a.height || 0))[0];
-    const img = it.image_versions2 && it.image_versions2.candidates && it.image_versions2.candidates[0];
-    const v = { url: best.url, w: best.width, h: best.height, thumb: (img && img.url) || it.display_uri, dur: it.video_duration };
+    const v = { type: 'video', url: best.url, w: best.width, h: best.height, thumb: (img && img.url) || it.display_uri, dur: it.video_duration };
     // 最高畫質常常只有「畫面、聲音分開」的 DASH 版本：一起給 App，App 自己合成一支 mp4
     const dash = parseDash(it.video_dash_manifest);
     v._dbg = { manifest: typeof it.video_dash_manifest === 'string' ? it.video_dash_manifest.length : String(it.video_dash_manifest), reps: dash && dash._reps, versions: vv.length };
     if (dash && (dash.video || dash.hq)) { delete dash._reps; v.dash = dash; const top = dash.hq || dash.video; v.w = top.w; v.h = top.h; }
     else if (!v.w) { v.w = it.original_width; v.h = it.original_height; }
-    videos.push(v);
+    items.push(v);
   }
-  return { videos, author: p.user && p.user.username, text: p.caption && p.caption.text, noVideo: !videos.length };
+  return { items, author: p.user && p.user.username, text: p.caption && p.caption.text };
 }
 function parseDash(xml) {
   if (!xml || typeof xml !== 'string') return null;
@@ -116,11 +120,19 @@ function parseDash(xml) {
 }
 
 function fromShortcodeMedia(m) {
-  const items = m.edge_sidecar_to_children ? m.edge_sidecar_to_children.edges.map(e => e.node) : [m];
-  const videos = items.filter(n => n.is_video && n.video_url).map(n => ({ url: n.video_url, w: n.dimensions && n.dimensions.width, h: n.dimensions && n.dimensions.height, thumb: n.display_url, dur: n.video_duration }));
+  const list = m.edge_sidecar_to_children ? m.edge_sidecar_to_children.edges.map(e => e.node) : [m];
+  let pending = false;   // Reels 的影片網址嵌入頁不給，要再去貼文頁拿
+  const items = list.map(n => {
+    const res = (n.display_resources || []).slice().sort((a, b) => (b.config_width || 0) - (a.config_width || 0));
+    const w = n.dimensions && n.dimensions.width, h = n.dimensions && n.dimensions.height;
+    if (n.is_video) {
+      if (!n.video_url) pending = true;
+      return { type: 'video', url: n.video_url, w, h, thumb: n.display_url, dur: n.video_duration };
+    }
+    return { type: 'photo', url: (res[0] && res[0].src) || n.display_url, w: (res[0] && res[0].config_width) || w, h: (res[0] && res[0].config_height) || h, thumb: ((res.find(r => r.config_width <= 640) || res[0] || {}).src) || n.display_url };
+  });
   const cap = m.edge_media_to_caption && m.edge_media_to_caption.edges[0];
-  const isVideo = items.some(n => n.is_video);
-  return { videos, author: m.owner && m.owner.username, text: cap && cap.node.text, noVideo: !videos.length, isVideo, thumbs: items.filter(n => n.is_video).map(n => n.display_url) };
+  return { items, pending, author: m.owner && m.owner.username, text: cap && cap.node.text };
 }
 
 // 找法 1：IG 給別的網站嵌入用的頁面（不用登入）
@@ -179,8 +191,8 @@ async function viaPage(code) {
     if (res.status !== 429 && !/\/accounts\/login/.test(res.url)) break;
   }
   const debug = { status: res.status, finalUrl: res.url, size: html.length, attempts: attempts + 1 };
-  debug.hasVideoVersions = html.includes('"video_versions"');
-  if (!debug.hasVideoVersions) return { result: null, debug };
+  debug.hasProduct = html.includes('if_not_gated_logged_out');
+  if (!debug.hasProduct) return { result: null, debug };
   const re = /<script type="application\/json"[^>]*data-sjs[^>]*>([\s\S]*?)<\/script>/g;
   let m;
   while ((m = re.exec(html))) {

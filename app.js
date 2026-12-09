@@ -1,7 +1,8 @@
 'use strict';
-// 影片下載：貼上 X（推特）貼文網址 → 用 api.fxtwitter.com 讀出貼文裡的影片 → 直接從 X 的影片伺服器（video.twimg.com）下載。
-// IG：問自己的 Cloudflare 小伺服器找出影片網址 → 直接從 IG 的影片伺服器下載（不行才請小伺服器轉傳）。
-// 手機（iPhone）：下載完按「存到相簿」，跳出分享選單選「儲存影片」。
+// 影片下載：貼上 X（推特）貼文網址 → 用 api.fxtwitter.com 讀出貼文裡的照片和影片 → 直接從 X 的伺服器（twimg.com）下載。
+// IG：問自己的 Cloudflare 小伺服器找出照片和影片的網址 → 直接從 IG 的伺服器下載（不行才請小伺服器轉傳）。
+// 一則有好幾個項目時，排成縮圖格子、可以勾選要存哪幾個（2026/12/09 使用者選的 B 款）。
+// 手機（iPhone）：下載完按「存到相簿」，跳出分享選單選「儲存影片／儲存 N 個項目」。
 // 電腦：下載完直接存到瀏覽器的「下載」資料夾。
 // 不記錄任何東西。
 
@@ -57,14 +58,23 @@ function bestMp4(v) {
   return { url, w, h };
 }
 
-function collectVideos(tweet) {
+// X：整理出貼文裡的照片和影片（照貼文順序；引用的貼文也算）
+function collectItems(tweet) {
   const out = [];
   const add = (tw, fromQuote) => {
-    const vids = (tw && tw.media && tw.media.videos) || [];
-    for (const v of vids) {
-      const b = bestMp4(v);
-      if (!b.url) continue;
-      out.push({ ...b, thumb: v.thumbnail_url, dur: v.duration, gif: v.type === 'gif', fromQuote, author: (tw.author && tw.author.screen_name) || 'x', tid: tw.id });
+    const m = (tw && tw.media) || {};
+    const all = m.all || [...(m.photos || []), ...(m.videos || [])];
+    const base = { fromQuote, site: 'x', author: (tw.author && tw.author.screen_name) || 'x', tid: tw.id };
+    for (const x of all) {
+      if (x.type === 'photo') {
+        if (!x.url) continue;
+        const clean = x.url.split('?')[0], pbs = /pbs\.twimg\.com\/media\//.test(clean);
+        out.push({ ...base, type: 'photo', url: pbs ? clean + '?name=orig' : x.url, thumb: pbs ? clean + '?name=small' : x.url, w: x.width, h: x.height });
+      } else {
+        const b = bestMp4(x);
+        if (!b.url) continue;
+        out.push({ ...base, type: 'video', ...b, thumb: x.thumbnail_url, dur: x.duration, gif: x.type === 'gif' });
+      }
     }
   };
   add(tweet, false);
@@ -86,11 +96,12 @@ async function lookupIG(code) {
     }
     if (!data || data.error !== 'not_found') break;
   }
-  if (data && data.videos && data.videos.length) {
-    data.videos = data.videos.map(v => ({ ...v, site: 'ig', author: data.author || 'ig', tid: code }));
+  const items = data && (data.items || (data.videos || []).map(v => ({ ...v, type: 'video' })));
+  if (items && items.length) {
+    data.items = items.map(v => ({ ...v, site: 'ig', author: data.author || 'ig', tid: code }));
     return data;
   }
-  if (data && data.error === 'no_video') throw new Error('這則貼文沒有影片。');
+  if (data && (data.error === 'no_media' || data.error === 'no_video')) throw new Error('這則貼文沒有照片或影片。');
   throw new Error('IG 暫時不給讀（可能是私人帳號，或 IG 暫時擋住）。等幾分鐘再試一次。');
 }
 
@@ -124,12 +135,12 @@ async function find(e) {
     if (p.kind === 'ig') {
       const post = await lookupIG(p.code);
       if (my !== state.token) return;
-      render({ who: post.author ? '@' + post.author : '', text: post.text }, post.videos);
+      render({ who: post.author ? '@' + post.author : '', text: post.text }, post.items);
     } else {
       const tweet = await lookup(p.id);
       if (my !== state.token) return;
-      const vids = collectVideos(tweet);
-      if (!vids.length) return showMsg('這則貼文沒有影片。', true);
+      const vids = collectItems(tweet);
+      if (!vids.length) return showMsg('這則貼文沒有照片或影片。', true);
       const a = tweet.author || {};
       render({ who: a.name ? `${a.name}  @${a.screen_name}` : '', text: tweet.text }, vids);
     }
@@ -147,16 +158,36 @@ function el(tag, cls, text) {
   return n;
 }
 
-function render(post, vids) {
+function render(post, items) {
   $('#who').textContent = post.who || '';
   $('#txt').textContent = (post.text || '').trim();
   $('#txt').hidden = !$('#txt').textContent;
   list.textContent = '';
-  vids.forEach((v, i) => list.appendChild(makeCard(v, i, vids.length)));
+  // 只有一個：大卡片；好幾個：縮圖格子＋勾選
+  list.appendChild(items.length === 1 ? makeCard(items[0]) : makeGrid(items));
+  result.classList.toggle('multi', items.length > 1);
   result.hidden = false;
 }
 
-function makeCard(v, i, total) {
+const baseName = (v, i, total) => `${v.site || 'x'}_${v.author}_${v.tid}${total > 1 ? '_' + (i + 1) : ''}`;
+const kindLabel = v => v.type === 'photo' ? '照片' : (v.gif ? 'GIF' : '影片');
+function countLabel(list) {
+  const p = list.filter(v => v.type === 'photo').length, m = list.length - p;
+  return [p ? `${p} 張照片` : '', m ? `${m} 支影片` : ''].filter(Boolean).join('、');
+}
+function onProgressFor(btn, bar, prefix = '') {
+  return (got, all, phase) => {
+    if (phase === 'convert') {
+      bar.style.width = `${Math.min(100, got * 100)}%`;
+      btn.textContent = `${prefix}轉成高畫質 mp4 ${Math.floor(got * 100)}%`;
+      return;
+    }
+    bar.style.width = all ? `${Math.min(100, got / all * 100)}%` : '100%';
+    btn.textContent = prefix + (all ? `下載中 ${Math.floor(got / all * 100)}%` : `下載中 ${fmtMB(got)}`);
+  };
+}
+
+function makeCard(v) {
   const card = el('div', 'card');
   const th = el('div', 'thumb');
   if (v.w && v.h) th.style.aspectRatio = `${v.w}/${v.h}`;
@@ -166,9 +197,9 @@ function makeCard(v, i, total) {
   card.appendChild(th);
 
   const info = el('div', 'info');
-  const label = (v.gif ? 'GIF' : '影片') + (total > 1 ? ` ${i + 1}` : '') + (v.fromQuote ? '（引用的貼文）' : '');
+  const label = kindLabel(v) + (v.fromQuote ? '（引用的貼文）' : '');
   info.appendChild(el('span', 'name', label));
-  const qOf = () => v.w && v.h ? `${Math.min(v.w, v.h)}p` : '';
+  const qOf = () => !(v.w && v.h) ? '' : v.type === 'photo' ? `${v.w}×${v.h}` : `${Math.min(v.w, v.h)}p`;
   const meta = el('span', 'meta', qOf());
   info.appendChild(meta);
   card.appendChild(info);
@@ -181,30 +212,22 @@ function makeCard(v, i, total) {
   act.append(bar, btn, note);
   card.appendChild(act);
 
-  const name = `${v.site || 'x'}_${v.author}_${v.tid}${total > 1 ? '_' + (i + 1) : ''}.mp4`;
+  const name = baseName(v, 0, 1);
   let file = null;
   const setNote = (t, err) => { note.textContent = t; note.classList.toggle('err', !!err); note.hidden = !t; };
 
   btn.addEventListener('click', async () => {
-    if (file) return save(file, btn, setNote);
+    if (file) return saveFiles([file], setNote);
     btn.disabled = true; btn.textContent = '下載中…'; bar.hidden = false; setNote('');
     state.busy++;
     try {
-      file = await download(v, name, (got, all, phase) => {
-        if (phase === 'convert') {
-          bar.firstChild.style.width = `${Math.min(100, got * 100)}%`;
-          btn.textContent = `轉成高畫質 mp4 ${Math.floor(got * 100)}%`;
-          return;
-        }
-        bar.firstChild.style.width = all ? `${Math.min(100, got / all * 100)}%` : '100%';
-        btn.textContent = all ? `下載中 ${Math.floor(got / all * 100)}%` : `下載中 ${fmtMB(got)}`;
-      });
+      file = await download(v, name, onProgressFor(btn, bar.firstChild));
       meta.textContent = [qOf(), fmtMB(file.size)].filter(Boolean).join(' · ');
       bar.hidden = true;
       btn.disabled = false;
       if (IS_PHONE) {
         btn.textContent = '存到相簿';
-        setNote('下載好了。按「存到相簿」，再選「儲存影片」。');
+        setNote(`下載好了。按「存到相簿」，再選「${v.type === 'photo' ? '儲存影像' : '儲存影片'}」。`);
       } else {
         saveToDisk(file);
         btn.className = 'outline'; btn.textContent = '再存一次';
@@ -230,13 +253,15 @@ async function fetchBlob(url, onBytes) {
     res = await fetch(url, { referrerPolicy: 'no-referrer' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
   } catch (e) {
-    res = await fetch(`${IG_WORKER}/video?u=${encodeURIComponent(url)}`);
+    if (!/cdninstagram\.com|fbcdn\.net/.test(url)) throw e;
+    res = await fetch(`${IG_WORKER}/video?u=${encodeURIComponent(url)}`);   // IG 偶爾不讓直接讀：請小伺服器轉傳
     if (!res.ok) throw new Error('HTTP ' + res.status);
   }
+  const type = (res.headers.get('content-type') || 'video/mp4').split(';')[0];
   if (!res.body || !res.body.getReader) { const b = await res.blob(); onBytes(b.size); return b; }
   const reader = res.body.getReader(); const parts = [];
   for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); onBytes(value.length); }
-  return new Blob(parts, { type: 'video/mp4' });
+  return new Blob(parts, { type });
 }
 async function downloadDash(d, name, onProgress, transcode) {
   const all = (d.video.size || 0) + ((d.audio && d.audio.size) || 0);
@@ -282,7 +307,14 @@ async function downloadDash(d, name, onProgress, transcode) {
   return new File([out2.target.buffer], name, { type: 'video/mp4' });
 }
 
+const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/gif': 'gif' };
 async function download(v, name, onProgress) {
+  if (v.type === 'photo') {
+    let blob = await fetchBlob(v.url, n => onProgress(n, 0));
+    let type = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/jpeg';
+    return new File([blob], `${name}.${EXT[type] || 'jpg'}`, { type });
+  }
+  name += '.mp4';
   const d = v.dash;
   if (d) {
     delete v.dash;   // 按「重新下載」時不再重試失敗過的做法
@@ -333,15 +365,139 @@ function saveToDisk(file) {
   setTimeout(() => URL.revokeObjectURL(u), 60000);
 }
 
-async function save(file, btn, setNote) {
-  if (!IS_PHONE) { saveToDisk(file); setNote('已存到「下載」資料夾。'); return; }
-  try {
-    await navigator.share({ files: [file] });
-    setNote('完成。存好的影片在「照片」裡。');
-  } catch (err) {
-    if (err && err.name === 'AbortError') return;   // 自己按了取消
-    setNote('沒辦法打開分享選單，再按一次試試看。', true);
+async function saveFiles(files, setNote) {
+  if (!IS_PHONE) {
+    for (let i = 0; i < files.length; i++) {
+      if (i) await new Promise(r => setTimeout(r, 350));   // 一次存很多個時，Chrome 可能會問「要允許下載多個檔案嗎」→ 按允許
+      saveToDisk(files[i]);
+    }
+    setNote(files.length > 1 ? `已存 ${files.length} 個到「下載」資料夾。` : '已存到「下載」資料夾。');
+    return true;
   }
+  try {
+    await navigator.share({ files });
+    setNote('完成。存好的照片和影片在「照片」裡。');
+    return true;
+  } catch (err) {
+    if (err && err.name === 'AbortError') return false;   // 自己按了取消
+    setNote('沒辦法打開分享選單，再按一次試試看。', true);
+    return false;
+  }
+}
+
+// ---------- 好幾個項目：縮圖格子＋勾選（預設全部勾選） ----------
+const IC_CK = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const IC_PHOTO = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>';
+function makeGrid(items) {
+  const wrap = el('div', 'multi-wrap');
+  const selbar = el('div', 'selbar');
+  const cnt = el('span', 'cnt');
+  const allBtn = el('button', 'link'); allBtn.type = 'button';
+  selbar.append(cnt, allBtn);
+  const grid = el('div', 'grid');
+  const sticky = el('div', 'sticky');
+  const bar = el('div', 'bar'); bar.appendChild(el('i')); bar.hidden = true;
+  const btn = el('button', 'primary'); btn.type = 'button';
+  const hint = el('p', 'hint');
+  sticky.append(bar, btn, hint);
+  wrap.append(selbar, grid, sticky);
+
+  const sel = new Set(items.map((_, i) => i));
+  const files = new Map();   // 第幾個 → 下載好的檔案
+  const failed = new Set();
+  let busy = false, savedKey = '';
+  const cells = items.map((v, i) => {
+    const c = el('button', 'cell'); c.type = 'button';
+    c.setAttribute('aria-label', `${kindLabel(v)} ${i + 1}`);
+    if (v.thumb) { const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; img.src = v.thumb; c.appendChild(img); }
+    else c.insertAdjacentHTML('beforeend', IC_PHOTO);
+    const d = v.type === 'video' ? (fmtDur(v.dur) || (v.gif ? 'GIF' : '影片')) : '';
+    if (d) c.appendChild(el('span', 'dur', d));
+    const ck = el('span', 'ck'); ck.innerHTML = IC_CK; c.appendChild(ck);
+    const st = el('span', 'st'); c.appendChild(st);
+    c.addEventListener('click', () => {
+      if (busy) return;
+      sel.has(i) ? sel.delete(i) : sel.add(i);
+      update();
+    });
+    grid.appendChild(c);
+    return c;
+  });
+  const chosen = () => [...sel].sort((a, b) => a - b);
+  function update() {
+    cells.forEach((c, i) => {
+      c.classList.toggle('on', sel.has(i));
+      c.classList.toggle('done', files.has(i));
+      c.classList.toggle('err', failed.has(i));
+    });
+    const list = chosen();
+    cnt.textContent = `已選 ${list.length} / ${items.length} 個`;
+    allBtn.textContent = sel.size === items.length ? '全部不選' : '全選';
+    allBtn.disabled = busy;
+    if (busy) return;
+    btn.disabled = !list.length;
+    btn.className = 'primary';
+    if (!list.length) { btn.textContent = '請勾選要存的項目'; hint.textContent = '點縮圖可以勾選或取消'; return; }
+    const need = list.filter(i => !files.has(i));
+    if (need.length) {
+      const f = need.filter(i => failed.has(i)).length;
+      btn.textContent = f && f === need.length ? `重新下載失敗的 ${f} 個` : `下載選取的 ${list.length} 個`;
+      hint.textContent = countLabel(list.map(i => items[i]));
+      hint.classList.toggle('err', !!f);
+      if (f) hint.textContent = `有 ${f} 個下載失敗，可以再按一次重試`;
+      return;
+    }
+    hint.classList.remove('err');
+    if (IS_PHONE) { btn.textContent = `存到相簿（${list.length} 個）`; hint.textContent = `再選「儲存 ${list.length} 個項目」`; }
+    else if (savedKey === list.join(',')) { btn.className = 'outline'; btn.textContent = `再存一次（${list.length} 個）`; hint.textContent = `已存 ${list.length} 個到「下載」資料夾`; }
+    else { btn.textContent = `存到「下載」資料夾（${list.length} 個）`; hint.textContent = countLabel(list.map(i => items[i])); }
+  }
+  allBtn.addEventListener('click', () => {
+    if (busy) return;
+    if (sel.size === items.length) sel.clear(); else items.forEach((_, i) => sel.add(i));
+    update();
+  });
+  const setHint = (t, err) => { hint.textContent = t; hint.classList.toggle('err', !!err); };
+  btn.addEventListener('click', async () => {
+    if (busy) return;
+    const list = chosen();
+    const need = list.filter(i => !files.has(i));
+    if (!need.length) {
+      if (await saveFiles(list.map(i => files.get(i)), setHint) && !IS_PHONE) { savedKey = list.join(','); update(); }
+      return;
+    }
+    busy = true; state.busy++;
+    btn.disabled = true; bar.hidden = false; update();
+    try {
+      for (let k = 0; k < need.length; k++) {
+        const i = need[k], v = items[i];
+        cells[i].classList.add('loading');
+        const prefix = `${k + 1} / ${need.length}　`;
+        btn.textContent = `${prefix}下載中…`;
+        try {
+          files.set(i, await download(v, baseName(v, i, items.length), onProgressFor(btn, bar.firstChild, prefix)));
+          failed.delete(i);
+        } catch (e) {
+          console.warn('下載失敗', i, e);
+          failed.add(i);
+        }
+        cells[i].classList.remove('loading');
+        update();
+      }
+    } finally {
+      busy = false; state.busy--;
+      bar.hidden = true; bar.firstChild.style.width = '0';
+    }
+    update();
+    // 電腦：全部下載好就直接存
+    const now = chosen();
+    if (!IS_PHONE && now.every(i => files.has(i))) {
+      await saveFiles(now.map(i => files.get(i)), setHint);
+      savedKey = now.join(','); update();
+    }
+  });
+  update();
+  return wrap;
 }
 
 // ---------- 輸入框 ----------
