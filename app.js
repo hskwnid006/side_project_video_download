@@ -382,7 +382,7 @@ async function saveFiles(files, setNote) {
   }
   try {
     await navigator.share({ files });
-    setNote('完成，存好的照片和影片在「照片」裡', false, true);
+    setNote('');   // 存好後不顯示「完成…」小字（使用者覺得多餘）
     return true;
   } catch (err) {
     if (err && err.name === 'AbortError') return false;   // 自己按了取消
@@ -511,6 +511,8 @@ function makeGrid(items) {
 // ---------- 輸入框 ----------
 function syncClear() { clearBtn.hidden = !urlIn.value; pasteBtn.hidden = !!urlIn.value; }
 urlIn.addEventListener('input', syncClear);
+// 找到結果後，最下面不顯示網址，改成「下載其他照片或影片」按鈕：按了回首頁（跟叉叉一樣，不跳出鍵盤）
+$('#again').addEventListener('click', () => clearBtn.click());
 clearBtn.addEventListener('click', () => { if (state.pendingReload && !state.busy) return location.reload(); urlIn.value = ''; syncClear(); showMsg(''); result.hidden = true; document.body.classList.remove('has-result'); list.textContent = ''; dockAction.textContent = ''; state.token++; state.lastQuery = ''; urlIn.blur(); });   // 不要自動跳出鍵盤（使用者要求）
 form.addEventListener('submit', find);
 // 直接貼上網址就自動找
