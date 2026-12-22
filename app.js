@@ -55,7 +55,7 @@ function bestMp4(v) {
   let w = v.width, h = v.height;
   const r = url && url.match(/\/(\d{2,5})x(\d{2,5})\//);
   if (r) { w = +r[1]; h = +r[2]; }
-  return { url, w, h };
+  return { url, w, h, bitrate: mp4s[0]?.bitrate };
 }
 
 // X：整理出貼文裡的照片和影片（照貼文順序；引用的貼文也算）
@@ -262,8 +262,18 @@ function showPeek(target, item) {
     video.playsInline = true;
     video.loop = true;
     video.src = item.url;
-    frame.append(video);
-    video.play().catch(() => video.remove()); // 無法播放時保留封面
+    const remaining = el('span', 'remaining');
+    remaining.hidden = true;
+    function updateRemaining() {
+      const seconds = Math.ceil(video.duration - video.currentTime);
+      if (!Number.isFinite(seconds)) return;
+      remaining.textContent = fmtDur(seconds) || '0:00';
+      remaining.hidden = false;
+    }
+    video.addEventListener('loadedmetadata', updateRemaining);
+    video.addEventListener('timeupdate', updateRemaining);
+    frame.append(video, remaining);
+    video.play().catch(() => { video.remove(); remaining.remove(); }); // 無法播放時保留封面
   } else if (item.url !== item.thumb) {
     const full = new Image();
     full.onload = () => { if (layer.isConnected) photo.replaceWith(full); };
@@ -285,6 +295,7 @@ function showPeek(target, item) {
   layer.animate([{ opacity: 0 }, { opacity: 1 }], 150);
   return () => {
     if (video) {
+      frame.querySelector('.remaining')?.remove();
       video.pause();
       video.removeAttribute('src');
       video.load(); // 停止串流並歸零
@@ -296,6 +307,41 @@ function showPeek(target, item) {
     frame.animate([from, start], { duration, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' });
     layer.animate([{ opacity: getComputedStyle(layer).opacity }, { opacity: 0 }], duration).onfinish = () => layer.remove();
   };
+}
+
+// 只查檔頭，不為顯示容量預先下載整支影片。
+async function contentLength(url) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const response = await fetch(url, { method: 'HEAD', signal: controller.signal });
+    return response.ok ? Number(response.headers.get('content-length')) : 0;
+  } catch {
+    return 0;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function videoSizeLabel(v) {
+  const approx = bytes => bytes > 0 && Number.isFinite(bytes) ? '約 ' + fmtMB(bytes) : '';
+  if (!v.dash) {
+    const bytes = await contentLength(v.url);
+    return bytes > 0 ? fmtMB(bytes) : approx(v.bitrate * v.dur / 8);
+  }
+  // IG：分軌合併會改變封裝大小，轉檔的實際位元率也會依裝置與畫面而異。
+  const { hq, video, audio } = v.dash;
+  async function trackSize(track) {
+    if (!track) return 0;
+    return track.size || track.bw * v.dur / 8 || await contentLength(track.url);
+  }
+  if (hq) {
+    // 以 1080p 約 6 Mbps 按像素數換算 H.264 輸出量。
+    const rate = 6000000 * hq.w * hq.h / (1920 * 1080);
+    return approx((rate + (audio ? audio.bw || 128000 : 0)) * v.dur / 8);
+  }
+  const [picture, sound] = await Promise.all([trackSize(video), trackSize(audio)]);
+  return picture && (!audio || sound) ? approx(picture + sound) : '';
 }
 
 function makeCard(v) {
@@ -326,6 +372,11 @@ function makeCard(v) {
 
   const name = baseName(v, 0, 1);
   let file = null;
+  if (v.type === 'video') {
+    videoSizeLabel(v).then(size => {
+      if (size && !file && meta.isConnected) meta.textContent = [qOf(), size].filter(Boolean).join(' · ');
+    });
+  }
   const setNote = (t, err, ok) => { note.textContent = t; note.classList.toggle('err', !!err); note.classList.toggle('ok', !!ok); note.hidden = !t; };
 
   btn.addEventListener('click', async () => {
