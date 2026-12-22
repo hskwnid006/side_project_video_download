@@ -193,9 +193,115 @@ function onProgressFor(btn, bar, prefix = '') {
   };
 }
 
+// 短按仍由原本的 click 勾選；長按、拖曳後的 click 不改變選取。
+let cancelPeek = null;
+function bindPeek(target, item) {
+  let skipClick = false;
+  target.addEventListener('contextmenu', e => e.preventDefault());
+  target.addEventListener('dragstart', e => e.preventDefault());
+  target.addEventListener('click', e => {
+    if (skipClick && e.detail) e.stopImmediatePropagation();
+  }, true);
+  target.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || e.button !== 0) return;
+    if (cancelPeek) cancelPeek();
+    skipClick = false;
+    target.setPointerCapture(e.pointerId);
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    let close;
+    const timer = setTimeout(() => {
+      skipClick = true;
+      close = showPeek(target, item);
+    }, 320);
+    function finish(event) {
+      if (event?.pointerId != null && event.pointerId !== e.pointerId) return;
+      clearTimeout(timer);
+      events.abort();
+      cancelPeek = null;
+      if (close) close();
+    }
+    cancelPeek = finish;
+    target.addEventListener('pointermove', move => {
+      if (move.pointerId !== e.pointerId || close) return;
+      if (Math.hypot(move.clientX - e.clientX, move.clientY - e.clientY) > 10) {
+        skipClick = true;
+        finish();
+      }
+    }, options);
+    for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      target.addEventListener(name, finish, options);
+    }
+    window.addEventListener('blur', finish, options);
+    window.addEventListener('pagehide', finish, options);
+    document.addEventListener('visibilitychange', finish, options);
+    window.addEventListener('scroll', finish, options);
+  });
+}
+
+function showPeek(target, item) {
+  const rect = target.getBoundingClientRect();
+  const thumb = target.querySelector('img');
+  const ratio = (item.w / item.h) || (thumb?.naturalWidth / thumb?.naturalHeight) || rect.width / rect.height;
+  const width = Math.min(innerWidth * .94, innerHeight * .84 * ratio, 1120);
+  const height = width / ratio;
+  const layer = el('div', 'peek');
+  const frame = el('div', 'peek-frame');
+  frame.style.width = width + 'px';
+  frame.style.height = height + 'px';
+  const photo = el('img');
+  photo.alt = '';
+  if (item.thumb) photo.src = item.thumb;
+  frame.append(photo);
+  layer.append(frame);
+  document.body.append(layer);
+  let video;
+  if (item.type === 'video') {
+    video = el('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.loop = true;
+    video.src = item.url;
+    frame.append(video);
+    video.play().catch(() => video.remove()); // 無法播放時保留封面
+  } else if (item.url !== item.thumb) {
+    const full = new Image();
+    full.onload = () => { if (layer.isConnected) photo.replaceWith(full); };
+    full.src = item.url;
+  }
+
+  // 從縮圖中心展開，等比例縮放，用裁切還原格子的形狀。
+  const dx = rect.left + rect.width / 2 - innerWidth / 2;
+  const dy = rect.top + rect.height / 2 - innerHeight / 2;
+  const scale = target.classList.contains('cell') ? Math.max(rect.width / width, rect.height / height) : Math.min(rect.width / width, rect.height / height);
+  const inset = Math.max(0, (height - rect.height / scale) / 2) + 'px ' + Math.max(0, (width - rect.width / scale) / 2) + 'px';
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const start = reduced ? { opacity: 0 } : {
+    transform: `translate(${dx}px,${dy}px) scale(${scale})`,
+    clipPath: `inset(${inset} round ${12 / scale}px)`
+  };
+  const end = reduced ? { opacity: 1 } : { transform: 'translate(0,0) scale(1)', clipPath: 'inset(0px round 18px)' };
+  frame.animate([start, end], { duration: reduced ? 100 : 340, easing: 'cubic-bezier(.2,.85,.28,1.16)' });
+  layer.animate([{ opacity: 0 }, { opacity: 1 }], 150);
+  return () => {
+    if (video) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load(); // 停止串流並歸零
+      video.remove();
+    }
+    const current = getComputedStyle(frame);
+    const from = reduced ? { opacity: current.opacity } : { transform: current.transform, clipPath: current.clipPath };
+    const duration = reduced ? 90 : 210;
+    frame.animate([from, start], { duration, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' });
+    layer.animate([{ opacity: getComputedStyle(layer).opacity }, { opacity: 0 }], duration).onfinish = () => layer.remove();
+  };
+}
+
 function makeCard(v) {
   const card = el('div', 'card');
   const th = el('div', 'thumb');
+  bindPeek(th, v);
   if (v.w && v.h) th.style.aspectRatio = `${v.w}/${v.h}`;
   if (v.thumb) { const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; img.src = v.thumb; th.appendChild(img); }
   const d = fmtDur(v.dur);
@@ -416,6 +522,7 @@ function makeGrid(items) {
   let busy = false, savedKey = '';
   const cells = items.map((v, i) => {
     const c = el('button', 'cell'); c.type = 'button';
+    bindPeek(c, v);
     c.setAttribute('aria-label', `${kindLabel(v)} ${i + 1}`);
     if (v.thumb) { const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; img.src = v.thumb; c.appendChild(img); }
     else c.insertAdjacentHTML('beforeend', IC_PHOTO);
@@ -513,7 +620,7 @@ function syncClear() { clearBtn.hidden = !urlIn.value; pasteBtn.hidden = !!urlIn
 urlIn.addEventListener('input', syncClear);
 // 找到結果後，最下面不顯示網址，改成「下載其他照片或影片」按鈕：按了回首頁（跟叉叉一樣，不跳出鍵盤）
 $('#again').addEventListener('click', () => clearBtn.click());
-clearBtn.addEventListener('click', () => { if (state.pendingReload && !state.busy) return location.reload(); urlIn.value = ''; syncClear(); showMsg(''); result.hidden = true; document.body.classList.remove('has-result'); list.textContent = ''; dockAction.textContent = ''; state.token++; state.lastQuery = ''; urlIn.blur(); });   // 不要自動跳出鍵盤（使用者要求）
+clearBtn.addEventListener('click', () => { if (cancelPeek) cancelPeek(); if (state.pendingReload && !state.busy) return location.reload(); urlIn.value = ''; syncClear(); showMsg(''); result.hidden = true; document.body.classList.remove('has-result'); list.textContent = ''; dockAction.textContent = ''; state.token++; state.lastQuery = ''; urlIn.blur(); });   // 不要自動跳出鍵盤（使用者要求）
 form.addEventListener('submit', find);
 // 直接貼上網址就自動找
 // 不用按按鈕：貼上（或打完）網址就自動找
