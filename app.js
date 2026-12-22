@@ -283,7 +283,7 @@ function showPeek(target, item) {
   // 從縮圖中心展開，等比例縮放，用裁切還原格子的形狀。
   const dx = rect.left + rect.width / 2 - innerWidth / 2;
   const dy = rect.top + rect.height / 2 - innerHeight / 2;
-  const scale = target.classList.contains('cell') ? Math.max(rect.width / width, rect.height / height) : Math.min(rect.width / width, rect.height / height);
+  const scale = target.matches('.cell, .video-cover') ? Math.max(rect.width / width, rect.height / height) : Math.min(rect.width / width, rect.height / height);
   const inset = Math.max(0, (height - rect.height / scale) / 2) + 'px ' + Math.max(0, (width - rect.width / scale) / 2) + 'px';
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const start = reduced ? { opacity: 0 } : {
@@ -347,6 +347,7 @@ async function videoSizeLabel(v) {
 function makeCard(v) {
   const card = el('div', 'card');
   const th = el('div', 'thumb');
+  if (v.type === 'video') th.classList.add('video-cover');
   bindPeek(th, v);
   if (v.w && v.h) th.style.aspectRatio = `${v.w}/${v.h}`;
   if (v.thumb) { const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; img.src = v.thumb; th.appendChild(img); }
