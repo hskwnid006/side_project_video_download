@@ -52,7 +52,7 @@ body.has-result .dock{padding-top:14px;box-shadow:0 -1px 0 var(--line);margin-le
 .chips{display:flex;justify-content:center;gap:8px;margin-top:16px}
 .chip{height:30px;padding:0 12px;border-radius:15px;background:var(--soft);font-size:12.5px;display:flex;align-items:center;gap:6px;color:var(--ink)}
 .chip i{width:7px;height:7px;border-radius:4px;background:var(--accent)}
-.msg{margin:14px 4px 0;font-size:14.5px;color:var(--sub);line-height:1.55;text-align:center}
+.msg{margin:0 4px 14px;font-size:14.5px;color:var(--sub);line-height:1.55;text-align:center}
 .msg.err{color:var(--danger)}
 
 /* 結果：貼文作者 */

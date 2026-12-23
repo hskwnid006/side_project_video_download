@@ -19,7 +19,27 @@ const IS_PHONE = (() => {
   } catch (e) { return false; }
 })();
 
-const state = { busy: 0, token: 0 };
+const state = { query: null, transfer: null, pendingReload: false };
+let autoTimer, clipboardRequest = 0;
+
+function cancelQuery() {
+  clearTimeout(autoTimer);
+  clipboardRequest++;
+  state.query?.controller.abort();
+  state.query = null;
+}
+
+// 查詢與下載分開取消，舊任務收尾時不能清掉新任務。
+async function runTransfer(work) {
+  if (state.transfer) return;
+  const controller = new AbortController();
+  state.transfer = controller;
+  try {
+    await work(controller.signal);
+  } finally {
+    if (state.transfer === controller) state.transfer = null;
+  }
+}
 
 function showMsg(text, isErr) {
   msg.textContent = text || '';
@@ -36,7 +56,6 @@ function parseInput(text) {
   const ig = t.match(/instagram\.com\/(?:[A-Za-z0-9_.]+\/)?(?:p|reel|reels|tv)\/([A-Za-z0-9_-]+)/i);
   if (ig) return { kind: 'ig', code: ig[1] };
   if (/instagram\.com|instagr\.am/i.test(t)) return { kind: 'igbad' };
-  if (/^\d{10,25}$/.test(t)) return { kind: 'x', id: t };
   return { kind: 'bad' };
 }
 
@@ -84,12 +103,19 @@ function collectItems(tweet) {
 
 // Instagram：問自己的 Cloudflare 小伺服器（worker/ig-worker.js），它會假裝成一般瀏覽器去 IG 找影片的真實網址
 const IG_WORKER = 'https://vdl-ig.hskwnid006.workers.dev';
-async function lookupIG(code) {
+async function lookupIG(code, signal) {
   let data;
   for (let i = 0; i < 2; i++) {   // IG 偶爾暫時擋住：自動再試一次
-    if (i) await new Promise(r => setTimeout(r, 1500));
+    signal.throwIfAborted();
+    if (i) {
+      await new Promise(resolve => {
+        const timer = setTimeout(resolve, 1500);
+        signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+      });
+      signal.throwIfAborted();
+    }
     try {
-      const res = await fetch(`${IG_WORKER}/ig?url=${encodeURIComponent('https://www.instagram.com/p/' + code + '/')}`, { cache: 'no-store' });
+      const res = await fetch(`${IG_WORKER}/ig?url=${encodeURIComponent('https://www.instagram.com/p/' + code + '/')}`, { cache: 'no-store', signal });
       data = await res.json();
     } catch (e) {
       throw new Error(navigator.onLine === false ? '現在沒有網路，連上網路後再試一次。' : '讀不到這則貼文，等一下再試一次。');
@@ -105,10 +131,10 @@ async function lookupIG(code) {
   throw new Error('IG 暫時不給讀（可能是私人帳號，或 IG 暫時擋住）。等幾分鐘再試一次。');
 }
 
-async function lookup(id) {
+async function lookup(id, signal) {
   let res, data;
   try {
-    res = await fetch(`https://api.fxtwitter.com/status/${id}`, { cache: 'no-store', referrerPolicy: 'no-referrer' });
+    res = await fetch(`https://api.fxtwitter.com/status/${id}`, { cache: 'no-store', signal, referrerPolicy: 'no-referrer' });
     data = await res.json();
   } catch (e) {
     throw new Error(navigator.onLine === false ? '現在沒有網路，連上網路後再試一次。' : '讀不到這則貼文，等一下再試一次。');
@@ -122,34 +148,42 @@ async function lookup(id) {
 
 async function find(e) {
   if (e) e.preventDefault();
+  if (!result.hidden || composing) return;
   urlIn.blur();
-  const p = parseInput(urlIn.value);
+  const text = urlIn.value.trim();
+  if (state.query?.text === text) return;
+  cancelQuery();
+  const p = parseInput(text);
   result.hidden = true; list.textContent = '';
   if (p.kind !== 'x' && p.kind !== 'ig') document.body.classList.remove('has-result');
   if (p.kind === 'empty') return showMsg('先貼上 X 或 IG 貼文的網址。', true);
   if (p.kind === 'igbad') return showMsg('這個 IG 網址不是貼文。請在貼文或 Reels 按「分享」→「複製連結」再貼上。', true);
   if (p.kind === 'bad') return showMsg('看不懂這個網址。請在 X 或 IG 的貼文按「分享」→「複製連結」再貼上。', true);
-  const my = ++state.token;
-  state.lastQuery = urlIn.value.trim();
+  const controller = new AbortController();
+  const { signal } = controller;
+  state.query = { text, controller };
   dockAction.textContent = '';
   showMsg('正在找…');
   try {
     if (p.kind === 'ig') {
-      const post = await lookupIG(p.code);
-      if (my !== state.token) return;
+      const post = await lookupIG(p.code, signal);
+      if (signal.aborted) return;
       render({ who: post.author ? '@' + post.author : '', text: post.text, avatar: post.avatar }, post.items);
     } else {
-      const tweet = await lookup(p.id);
-      if (my !== state.token) return;
+      const tweet = await lookup(p.id, signal);
+      if (signal.aborted) return;
       const vids = collectItems(tweet);
       if (!vids.length) return showMsg('這則貼文沒有照片或影片。', true);
       const a = tweet.author || {};
       render({ who: a.name ? `${a.name}  @${a.screen_name}` : '', text: tweet.text, avatar: a.avatar_url }, vids);
     }
   } catch (err) {
-    if (my === state.token) { document.body.classList.remove('has-result'); showMsg(err.message, true); }
+    if (!signal.aborted) { document.body.classList.remove('has-result'); showMsg(err.message, true); }
   } finally {
-    if (my === state.token && msg.textContent === '正在找…') showMsg('');
+    if (!signal.aborted) {
+      state.query = null;
+      if (msg.textContent === '正在找…') showMsg('');
+    }
   }
 }
 
@@ -380,12 +414,12 @@ function makeCard(v) {
   }
   const setNote = (t, err, ok) => { note.textContent = t; note.classList.toggle('err', !!err); note.classList.toggle('ok', !!ok); note.hidden = !t; };
 
-  btn.addEventListener('click', async () => {
-    if (file) return saveFiles([file], setNote);
+  btn.addEventListener('click', () => runTransfer(async signal => {
+    if (file) return saveFiles([file], setNote, signal);
     btn.disabled = true; btn.textContent = '下載中…'; bar.hidden = false; setNote('');
-    state.busy++;
     try {
-      file = await download(v, name, onProgressFor(btn, bar.firstChild));
+      file = await download(v, name, onProgressFor(btn, bar.firstChild), signal);
+      if (signal.aborted) return;
       meta.textContent = [qOf(), fmtMB(file.size)].filter(Boolean).join(' · ');
       bar.hidden = true;
       btn.disabled = false;
@@ -398,27 +432,27 @@ function makeCard(v) {
         setNote('');
       }
     } catch (err) {
+      if (signal.aborted) return;
       file = null;
       bar.hidden = true; btn.disabled = false; btn.textContent = '重新下載';
       setNote(navigator.onLine === false ? '網路斷了，連上後再按一次。' : '下載失敗，再按一次試試看。', true);
-    } finally {
-      state.busy--;
     }
-  });
+  }));
   return card;
 }
 
 // 把 IG 的「畫面」和「聲音」兩個檔合成一支 mp4（不重新壓縮，畫質不變，很快）。用「媒體編輯」也在用的 Mediabunny。
 let MB = null;
 const loadMB = async () => MB || (MB = await import('./vendor/mediabunny.min.mjs'));
-async function fetchBlob(url, onBytes) {
+async function fetchBlob(url, onBytes, signal) {
   let res;
   try {
-    res = await fetch(url, { referrerPolicy: 'no-referrer' });
+    res = await fetch(url, { signal, referrerPolicy: 'no-referrer' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
   } catch (e) {
+    signal.throwIfAborted();
     if (!/cdninstagram\.com|fbcdn\.net/.test(url)) throw e;
-    res = await fetch(`${IG_WORKER}/video?u=${encodeURIComponent(url)}`);   // IG 偶爾不讓直接讀：請小伺服器轉傳
+    res = await fetch(`${IG_WORKER}/video?u=${encodeURIComponent(url)}`, { signal });   // IG 偶爾不讓直接讀：請小伺服器轉傳
     if (!res.ok) throw new Error('HTTP ' + res.status);
   }
   const type = (res.headers.get('content-type') || 'video/mp4').split(';')[0];
@@ -427,11 +461,11 @@ async function fetchBlob(url, onBytes) {
   for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); onBytes(value.length); }
   return new Blob(parts, { type });
 }
-async function downloadDash(d, name, onProgress, transcode) {
+async function downloadDash(d, name, onProgress, transcode, signal) {
   const all = (d.video.size || 0) + ((d.audio && d.audio.size) || 0);
   let got = 0;
   const tick = n => { got += n; onProgress(got, all >= got ? all : 0); };
-  const [mb, vBlob, aBlob] = await Promise.all([loadMB(), fetchBlob(d.video.url, tick), d.audio ? fetchBlob(d.audio.url, tick) : null]);
+  const [mb, vBlob, aBlob] = await Promise.all([loadMB(), fetchBlob(d.video.url, tick, signal), d.audio ? fetchBlob(d.audio.url, tick, signal) : null]);
   const vIn = new mb.Input({ source: new mb.BlobSource(vBlob), formats: mb.ALL_FORMATS });
   const vt = await vIn.getPrimaryVideoTrack();
   if (!vt) throw new Error('no video track');
@@ -447,6 +481,7 @@ async function downloadDash(d, name, onProgress, transcode) {
     const cfg = await track.getDecoderConfig();
     let first = true;
     for await (const pkt of new mb.EncodedPacketSink(track).packets()) {
+      signal.throwIfAborted();
       await src.add(pkt, first ? { decoderConfig: cfg } : undefined);
       first = false;
     }
@@ -467,14 +502,22 @@ async function downloadDash(d, name, onProgress, transcode) {
   });
   if (!conv.isValid) throw new Error('不能轉檔：' + conv.discardedTracks.map(t => t.reason).join(','));
   conv.onProgress = p => onProgress(p, 1, 'convert');
-  await conv.execute();
+  signal.throwIfAborted();
+  const stop = () => conv.cancel().catch(() => {});
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    await conv.execute();
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
   return new File([out2.target.buffer], name, { type: 'video/mp4' });
 }
 
 const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'image/gif': 'gif' };
-async function download(v, name, onProgress) {
+async function download(v, name, onProgress, signal) {
+  signal.throwIfAborted();
   if (v.type === 'photo') {
-    let blob = await fetchBlob(v.url, n => onProgress(n, 0));
+    let blob = await fetchBlob(v.url, n => onProgress(n, 0), signal);
     let type = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/jpeg';
     return new File([blob], `${name}.${EXT[type] || 'jpg'}`, { type });
   }
@@ -483,24 +526,25 @@ async function download(v, name, onProgress) {
   if (d) {
     delete v.dash;   // 按「重新下載」時不再重試失敗過的做法
     if (d.hq) {
-      try { return await downloadDash({ video: d.hq, audio: d.audio }, name, onProgress, true); }
-      catch (e) { console.warn('高畫質轉檔失敗，改用 H.264 版', e); }
+      try { return await downloadDash({ video: d.hq, audio: d.audio }, name, onProgress, true, signal); }
+      catch (e) { signal.throwIfAborted(); console.warn('高畫質轉檔失敗，改用 H.264 版', e); }
     }
     if (d.video) {
       v.w = d.video.w; v.h = d.video.h;
-      try { return await downloadDash({ video: d.video, audio: d.audio }, name, onProgress, false); }
-      catch (e) { console.warn('DASH 合成失敗，改下載一般版', e); }
+      try { return await downloadDash({ video: d.video, audio: d.audio }, name, onProgress, false, signal); }
+      catch (e) { signal.throwIfAborted(); console.warn('DASH 合成失敗，改下載一般版', e); }
     }
     v.w = v.h = 0;
   }
   let res;
   try {
-    res = await fetch(v.url, { referrerPolicy: 'no-referrer' });
+    res = await fetch(v.url, { signal, referrerPolicy: 'no-referrer' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
   } catch (e) {
+    signal.throwIfAborted();
     if (v.site !== 'ig') throw e;
     // IG 的影片伺服器偶爾不讓直接讀：改請小伺服器轉傳
-    res = await fetch(`${IG_WORKER}/video?u=${encodeURIComponent(v.url)}`);
+    res = await fetch(`${IG_WORKER}/video?u=${encodeURIComponent(v.url)}`, { signal });
     if (!res.ok) throw new Error('HTTP ' + res.status);
   }
   const all = +res.headers.get('content-length') || 0;
@@ -529,10 +573,11 @@ function saveToDisk(file) {
   setTimeout(() => URL.revokeObjectURL(u), 60000);
 }
 
-async function saveFiles(files, setNote) {
+async function saveFiles(files, setNote, signal) {
   if (!IS_PHONE) {
     for (let i = 0; i < files.length; i++) {
       if (i) await new Promise(r => setTimeout(r, 350));   // 一次存很多個時，Chrome 可能會問「要允許下載多個檔案嗎」→ 按允許
+      if (signal.aborted) return false;
       saveToDisk(files[i]);
     }
     setNote('');   // 下載成功不顯示小字（使用者要求）
@@ -625,15 +670,15 @@ function makeGrid(items) {
     update();
   });
   const setHint = (t, err) => { hint.textContent = t; hint.classList.toggle('err', !!err); };
-  btn.addEventListener('click', async () => {
+  btn.addEventListener('click', () => runTransfer(async signal => {
     if (busy) return;
     const list = chosen();
     const need = list.filter(i => !files.has(i));
     if (!need.length) {
-      if (await saveFiles(list.map(i => files.get(i)), setHint) && !IS_PHONE) { savedKey = list.join(','); update(); }
+      if (await saveFiles(list.map(i => files.get(i)), setHint, signal) && !IS_PHONE) { savedKey = list.join(','); update(); }
       return;
     }
-    busy = true; state.busy++;
+    busy = true;
     btn.disabled = true; bar.hidden = false; update();
     try {
       for (let k = 0; k < need.length; k++) {
@@ -642,9 +687,11 @@ function makeGrid(items) {
         const prefix = `${k + 1} / ${need.length}　`;
         btn.textContent = `${prefix}下載中…`;
         try {
-          files.set(i, await download(v, baseName(v, i, items.length), onProgressFor(btn, bar.firstChild, prefix)));
+          files.set(i, await download(v, baseName(v, i, items.length), onProgressFor(btn, bar.firstChild, prefix), signal));
+          if (signal.aborted) return;
           failed.delete(i);
         } catch (e) {
+          if (signal.aborted) return;
           console.warn('下載失敗', i, e);
           failed.add(i);
         }
@@ -652,46 +699,69 @@ function makeGrid(items) {
         update();
       }
     } finally {
-      busy = false; state.busy--;
+      busy = false;
       bar.hidden = true; bar.firstChild.style.width = '0';
     }
     update();
     // 電腦：全部下載好就直接存
     const now = chosen();
     if (!IS_PHONE && now.every(i => files.has(i))) {
-      await saveFiles(now.map(i => files.get(i)), setHint);
+      if (!await saveFiles(now.map(i => files.get(i)), setHint, signal)) return;
       savedKey = now.join(','); update();
     }
-  });
+  }));
   update();
   return wrap;
 }
 
 // ---------- 輸入框 ----------
 function syncClear() { clearBtn.hidden = !urlIn.value; pasteBtn.hidden = !!urlIn.value; }
-urlIn.addEventListener('input', syncClear);
-// 找到結果後，最下面不顯示網址，改成「下載其他照片或影片」按鈕：按了回首頁（跟叉叉一樣，不跳出鍵盤）
+let composing = false;
 $('#again').addEventListener('click', () => clearBtn.click());
-clearBtn.addEventListener('click', () => { if (cancelPeek) cancelPeek(); if (state.pendingReload && !state.busy) return location.reload(); urlIn.value = ''; syncClear(); showMsg(''); result.hidden = true; document.body.classList.remove('has-result'); list.textContent = ''; dockAction.textContent = ''; state.token++; state.lastQuery = ''; urlIn.blur(); });   // 不要自動跳出鍵盤（使用者要求）
+clearBtn.addEventListener('click', () => {
+  if (state.transfer) {
+    if (!confirm('停止下載並返回首頁？')) return;
+    state.transfer.abort();
+    state.transfer = null;
+  }
+  cancelQuery();
+  if (cancelPeek) cancelPeek();
+  if (state.pendingReload) return location.reload();
+  urlIn.value = '';
+  composing = false;
+  syncClear();
+  showMsg('');
+  result.hidden = true;
+  document.body.classList.remove('has-result');
+  list.textContent = dockAction.textContent = '';
+  urlIn.blur();
+});
 form.addEventListener('submit', find);
-// 直接貼上網址就自動找
-// 不用按按鈕：貼上（或打完）網址就自動找
-let autoTimer = 0;
-function autoFind(delay) {
-  clearTimeout(autoTimer);
+
+// 編輯當下就使舊查詢失效，不等 600ms。系統貼上也要提示無效連結。
+function edited(pasted) {
+  syncClear();
+  if (state.query?.text === urlIn.value.trim()) return;
+  cancelQuery();
+  showMsg('');
+  if (composing) return;
+  if (pasted) return find();
   autoTimer = setTimeout(() => {
-    const k = parseInput(urlIn.value).kind;
-    if ((k === 'x' || k === 'ig') && urlIn.value.trim() !== state.lastQuery) find();
-  }, delay);
+    const { kind } = parseInput(urlIn.value);
+    if (kind === 'x' || kind === 'ig') find();
+  }, 600);
 }
-urlIn.addEventListener('paste', () => setTimeout(() => { syncClear(); autoFind(0); }, 0));
-urlIn.addEventListener('input', () => autoFind(600));
+urlIn.addEventListener('compositionstart', () => { composing = true; cancelQuery(); });
+urlIn.addEventListener('compositionend', () => { composing = false; edited(false); });
+urlIn.addEventListener('input', e => edited(e.inputType === 'insertFromPaste'));
 pasteBtn.addEventListener('click', async () => {
+  const request = ++clipboardRequest;
   let t = '';
   try { t = await navigator.clipboard.readText(); } catch (e) { t = ''; }
+  if (request !== clipboardRequest) return;
   if (!t) { urlIn.focus(); return showMsg('讀不到剪貼簿。請在輸入框長按（電腦按右鍵）選「貼上」。'); }
-  urlIn.value = t.trim(); syncClear();
-  find();
+  urlIn.value = t.trim();
+  edited(true);
 });
 
 // 網址帶 ?url=… 時直接找（之後 iPhone 捷徑可以用）
@@ -713,10 +783,10 @@ async function checkNewVersion() {
   sessionStorage.setItem('vdl-reloaded', v);
   try {
     await fetch(location.pathname, { cache: 'reload' });
-    const regs = navigator.serviceWorker ? await navigator.serviceWorker.getRegistrations() : [];
-    await Promise.all(regs.map(r => r.update()));
+    const registration = await navigator.serviceWorker?.getRegistration();
+    if (registration?.scope === new URL('./', location.href).href) await registration.update();
   } catch (e) {}
-  if (state.busy || !result.hidden) state.pendingReload = true;   // 下載中或畫面上有影片：先不換，按清除或下載完再換
+  if (state.transfer || state.query || urlIn.value || !result.hidden) state.pendingReload = true;   // 下載中或畫面上有影片：先不換，按清除或下載完再換
   else location.reload();
 }
 checkNewVersion();
